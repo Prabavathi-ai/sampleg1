@@ -50,6 +50,11 @@
     targetDriftTimer: 0,
     heatStability: 0,
 
+    // Animated machinery timers
+    beltOffset: 0,
+    fanAngle: 0,
+    bellowsPhase: 0,
+
     // Pointer state
     pointer: {
       x: 0,
@@ -63,16 +68,31 @@
 
     // Computed layout geometry (updated on resize)
     layout: {
+      floorY: 0,
       furnaceX: 0,
       furnaceY: 0,
       furnaceR: 120,
       dialX: 0,
       dialY: 0,
       dialR: 72,
+      conveyorX: 0,
+      conveyorY: 0,
+      conveyorW: 0,
+      conveyorH: 34,
+      bellowsX: 0,
+      bellowsY: 0,
+      bellowsW: 110,
+      bellowsH: 90,
+      ventX: 0,
+      ventY: 0,
+      ventR: 38,
     },
 
-    // Ambient embers
+    // Particle pools
     embers: [],
+    sparks: [],
+    smoke: [],
+    ingots: [],
   };
 
   /**
@@ -83,36 +103,91 @@
   }
 
   /**
-   * Create a single ember particle near the furnace mouth
+   * Deterministic pseudo-random helper for consistent brick shading
+   */
+  function hash2D(x, y) {
+    const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+    return n - Math.floor(n);
+  }
+
+  /**
+   * Create a single slow-floating ember particle
    */
   function createEmber(randomY = false) {
-    const spread = state.width * 0.65;
-    const x = state.width * 0.5 + (Math.random() - 0.5) * spread;
+    const baseX = state.mode === GameState.MENU ? state.width * 0.5 : state.layout.furnaceX;
+    const spread = state.width * 0.7;
+    const x = baseX + (Math.random() - 0.5) * spread;
     const y = randomY
       ? Math.random() * state.height
-      : state.height * 0.72 + (Math.random() - 0.5) * 90;
+      : state.layout.furnaceY + (Math.random() - 0.35) * state.layout.furnaceR * 0.8;
 
     return {
       x,
       y,
-      vx: (Math.random() - 0.5) * 28,
-      vy: -(24 + Math.random() * 58),
-      radius: 1.2 + Math.random() * 2.8,
-      life: Math.random() * 1,
+      vx: (Math.random() - 0.5) * 26,
+      vy: -(22 + Math.random() * 52),
+      radius: 1.2 + Math.random() * 2.6,
+      life: Math.random() * 0.9,
       maxLife: 2.2 + Math.random() * 2.8,
       flickerOffset: Math.random() * Math.PI * 2,
     };
   }
 
   /**
-   * Seed ambient embers
+   * Create a bright fast-moving spark burst particle from the furnace mouth
    */
-  function initEmbers() {
-    const count = 48;
+  function createSpark() {
+    const { furnaceX, furnaceY, furnaceR } = state.layout;
+    const speed = 75 + Math.random() * 145 * (0.5 + state.rheostat);
+    const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.45;
+    return {
+      x: furnaceX + (Math.random() - 0.5) * furnaceR * 0.7,
+      y: furnaceY + furnaceR * 0.15,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 20,
+      life: 0,
+      maxLife: 0.45 + Math.random() * 0.65,
+      size: 1.4 + Math.random() * 1.8,
+    };
+  }
+
+  /**
+   * Create a subtle smoke / steam puff near the exhaust hood or pipe valve
+   */
+  function createSmokePuff(randomY = false) {
+    const { furnaceX, ventX, ventY } = state.layout;
+    const fromHood = Math.random() < 0.7;
+    return {
+      x: fromHood ? furnaceX + (Math.random() - 0.5) * 60 : ventX + (Math.random() - 0.5) * 18,
+      y: randomY ? Math.random() * 120 : fromHood ? Math.max(30, state.layout.furnaceY - state.layout.furnaceR * 1.45) : ventY,
+      vx: 8 + Math.random() * 16,
+      vy: -(16 + Math.random() * 24),
+      radius: 14 + Math.random() * 20,
+      life: 0,
+      maxLife: 2.6 + Math.random() * 2.2,
+    };
+  }
+
+  /**
+   * Seed ambient particle pools and conveyor ingots
+   */
+  function initParticles() {
     state.embers = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 48; i++) {
       state.embers.push(createEmber(true));
     }
+
+    state.sparks = [];
+    state.smoke = [];
+    for (let i = 0; i < 12; i++) {
+      state.smoke.push(createSmokePuff(true));
+    }
+
+    state.ingots = [
+      { progress: 0.14, heat: 0.95 },
+      { progress: 0.48, heat: 0.62 },
+      { progress: 0.82, heat: 0.34 },
+    ];
   }
 
   /**
@@ -130,26 +205,58 @@
 
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
 
-    // Recompute responsive layout anchors
-    const isNarrow = state.width < 760;
-    const minDim = Math.min(state.width, state.height);
+    const w = state.width;
+    const h = state.height;
+    const isNarrow = w < 780;
+    const minDim = Math.min(w, h);
+
+    const floorY = Math.round(h * (isNarrow ? 0.77 : 0.74));
+    state.layout.floorY = floorY;
 
     if (isNarrow) {
-      state.layout.furnaceX = state.width * 0.5;
-      state.layout.furnaceY = state.height * 0.36;
-      state.layout.furnaceR = clamp(minDim * 0.24, 78, 130);
+      state.layout.furnaceX = w * 0.5;
+      state.layout.furnaceY = h * 0.36;
+      state.layout.furnaceR = clamp(minDim * 0.21, 70, 118);
 
-      state.layout.dialX = state.width * 0.5;
-      state.layout.dialY = state.height * 0.72;
-      state.layout.dialR = clamp(minDim * 0.17, 56, 86);
+      state.layout.bellowsW = state.layout.furnaceR * 0.82;
+      state.layout.bellowsH = state.layout.furnaceR * 0.65;
+      state.layout.bellowsX = state.layout.furnaceX - state.layout.furnaceR * 1.95;
+      state.layout.bellowsY = state.layout.furnaceY + state.layout.furnaceR * 0.35;
+
+      state.layout.dialX = w * 0.5;
+      state.layout.dialY = h * 0.74;
+      state.layout.dialR = clamp(minDim * 0.145, 52, 78);
+
+      state.layout.conveyorX = w * 0.08;
+      state.layout.conveyorW = w * 0.84;
+      state.layout.conveyorY = h * 0.58;
+      state.layout.conveyorH = 26;
+
+      state.layout.ventX = w * 0.84;
+      state.layout.ventY = h * 0.16;
+      state.layout.ventR = 26;
     } else {
-      state.layout.furnaceX = state.width * 0.38;
-      state.layout.furnaceY = state.height * 0.54;
-      state.layout.furnaceR = clamp(minDim * 0.25, 110, 175);
+      state.layout.furnaceX = w * 0.36;
+      state.layout.furnaceY = floorY - clamp(minDim * 0.24, 128, 185);
+      state.layout.furnaceR = clamp(minDim * 0.21, 98, 152);
 
-      state.layout.dialX = state.width * 0.72;
-      state.layout.dialY = state.height * 0.54;
-      state.layout.dialR = clamp(minDim * 0.145, 72, 108);
+      state.layout.bellowsW = clamp(state.layout.furnaceR * 0.92, 92, 132);
+      state.layout.bellowsH = clamp(state.layout.furnaceR * 0.68, 68, 98);
+      state.layout.bellowsX = Math.max(28, state.layout.furnaceX - state.layout.furnaceR - state.layout.bellowsW - 24);
+      state.layout.bellowsY = floorY - state.layout.bellowsH - 12;
+
+      state.layout.dialX = w * 0.78;
+      state.layout.dialY = floorY - clamp(minDim * 0.24, 125, 178);
+      state.layout.dialR = clamp(minDim * 0.12, 66, 94);
+
+      state.layout.conveyorX = w * 0.06;
+      state.layout.conveyorW = w * 0.56;
+      state.layout.conveyorY = floorY + 26;
+      state.layout.conveyorH = 30;
+
+      state.layout.ventX = w * 0.14;
+      state.layout.ventY = Math.max(82, h * 0.17);
+      state.layout.ventR = clamp(minDim * 0.06, 28, 44);
     }
   }
 
@@ -193,6 +300,7 @@
     state.targetTemp = 920;
     state.targetDriftTimer = 0;
     state.heatStability = 0;
+    state.sparks = [];
     syncUI();
   }
 
@@ -209,17 +317,14 @@
    */
   function updateDialFromPointer(px, py) {
     const { dialX, dialY } = state.layout;
-    const angle = Math.atan2(py - dialY, px - dialX); // -PI..PI
+    const angle = Math.atan2(py - dialY, px - dialX);
 
-    // Dial sweep spans 270 degrees from 135 deg (0.75 PI) to 45 deg (0.25 PI) clockwise
     let deg = (angle * 180) / Math.PI;
     if (deg < 0) deg += 360;
 
-    // Offset so 135 deg is 0
     let relative = deg - 135;
     if (relative < 0) relative += 360;
 
-    // Clamp dead zone at bottom (270..360 deg)
     if (relative > 270) {
       state.rheostat = relative < 315 ? 1 : 0;
     } else {
@@ -233,7 +338,7 @@
   function isPointOnDial(px, py) {
     const dx = px - state.layout.dialX;
     const dy = py - state.layout.dialY;
-    return Math.hypot(dx, dy) <= state.layout.dialR + 24;
+    return Math.hypot(dx, dy) <= state.layout.dialR + 28;
   }
 
   /**
@@ -241,19 +346,69 @@
    */
   function update(dt) {
     state.time += dt;
+    const pausedScale = state.mode === GameState.PAUSED ? 0.1 : 1;
+    const heatBoost = 0.65 + state.rheostat * 1.15;
 
-    // Always animate embers in MENU and PLAYING so the hearth feels alive; freeze gently when PAUSED
-    const emberScale = state.mode === GameState.PAUSED ? 0.12 : 1;
-    const heatBoost = 0.65 + state.rheostat * 1.1;
+    // Animated machinery (fan, bellows, conveyor belt)
+    state.fanAngle += dt * (1.2 + state.rheostat * 4.8) * pausedScale;
+    state.bellowsPhase += dt * (1.6 + state.rheostat * 4.2) * pausedScale;
+    state.beltOffset = (state.beltOffset + dt * (28 + state.rheostat * 54) * pausedScale) % 36;
 
+    // Move heated ingots across conveyor belt
+    for (const ingot of state.ingots) {
+      ingot.progress += dt * (0.045 + state.rheostat * 0.055) * pausedScale;
+      if (ingot.progress > 1.08) {
+        ingot.progress = -0.08;
+        ingot.heat = 0.55 + state.rheostat * 0.45;
+      } else {
+        // Cool slightly as ingots travel away from the furnace
+        const distFromFurnace = Math.abs(ingot.progress - 0.38);
+        const targetHeat = clamp(0.95 - distFromFurnace * 0.9, 0.18, 0.98) * (0.5 + state.rheostat * 0.55);
+        ingot.heat += (targetHeat - ingot.heat) * Math.min(1, dt * 1.4);
+      }
+    }
+
+    // Update ambient embers
     for (let i = 0; i < state.embers.length; i++) {
       const e = state.embers[i];
-      e.life += dt * emberScale;
-      e.x += (e.vx + Math.sin(state.time * 2.4 + e.flickerOffset) * 14) * dt * emberScale;
-      e.y += e.vy * heatBoost * dt * emberScale;
+      e.life += dt * pausedScale;
+      e.x += (e.vx + Math.sin(state.time * 2.4 + e.flickerOffset) * 14) * dt * pausedScale;
+      e.y += e.vy * heatBoost * dt * pausedScale;
 
       if (e.life >= e.maxLife || e.y < -20) {
         state.embers[i] = createEmber(false);
+      }
+    }
+
+    // Emit and update bright furnace sparks
+    if (state.mode !== GameState.PAUSED) {
+      const sparkChance = (0.12 + state.rheostat * 0.45) * (state.mode === GameState.MENU ? 0.5 : 1);
+      if (Math.random() < sparkChance && state.sparks.length < 36) {
+        state.sparks.push(createSpark());
+      }
+    }
+
+    for (let i = state.sparks.length - 1; i >= 0; i--) {
+      const s = state.sparks[i];
+      s.life += dt * pausedScale;
+      s.vy += 150 * dt * pausedScale; // Gravity arc
+      s.x += s.vx * dt * pausedScale;
+      s.y += s.vy * dt * pausedScale;
+
+      if (s.life >= s.maxLife) {
+        state.sparks.splice(i, 1);
+      }
+    }
+
+    // Update smoke / steam puffs
+    for (let i = 0; i < state.smoke.length; i++) {
+      const puff = state.smoke[i];
+      puff.life += dt * pausedScale;
+      puff.x += puff.vx * dt * pausedScale;
+      puff.y += puff.vy * dt * pausedScale;
+      puff.radius += dt * 7 * pausedScale;
+      if (puff.life >= puff.maxLife) {
+        state.smoke[i] = createSmokePuff(false);
       }
     }
 
@@ -272,7 +427,7 @@
       state.rheostat = clamp(state.rheostat + adjust * dt, 0, 1);
     }
 
-    // Furnace thermodynamics: equilibrium temperature responds to rheostat setting
+    // Furnace thermodynamics
     const equilibriumTemp = 220 + state.rheostat * 1230;
     const thermalRate = 1.45;
     state.hearthTemp += (equilibriumTemp - state.hearthTemp) * Math.min(1, thermalRate * dt);
@@ -298,70 +453,13 @@
   }
 
   /**
-   * Draw dark riveted industrial metal background with furnace ambient glow
-   */
-  function drawBackground() {
-    const { width, height, layout, time, rheostat } = state;
-    const pulse = 0.92 + Math.sin(time * 3.1) * 0.08;
-    const glowIntensity = state.mode === GameState.MENU ? 0.34 : 0.24 + rheostat * 0.42;
-
-    // Base dark metallic gradient
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-    bgGrad.addColorStop(0, '#141110');
-    bgGrad.addColorStop(0.55, '#191412');
-    bgGrad.addColorStop(1, '#0c0908');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    // Subtle vertical brushed-iron plating lines
-    ctx.strokeStyle = 'rgba(255, 224, 185, 0.035)';
-    ctx.lineWidth = 1;
-    const plateStep = 140;
-    for (let x = plateStep; x < width; x += plateStep) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-    }
-
-    // Furnace ambient radial glow
-    const glowX = state.mode === GameState.MENU ? width * 0.5 : layout.furnaceX;
-    const glowY = state.mode === GameState.MENU ? height * 0.62 : layout.furnaceY;
-    const glowRadius = Math.max(width, height) * 0.52;
-
-    const glowGrad = ctx.createRadialGradient(glowX, glowY, 10, glowX, glowY, glowRadius);
-    glowGrad.addColorStop(0, `rgba(255, 132, 34, ${glowIntensity * pulse})`);
-    glowGrad.addColorStop(0.35, `rgba(176, 48, 12, ${glowIntensity * 0.48 * pulse})`);
-    glowGrad.addColorStop(1, 'rgba(12, 9, 8, 0)');
-    ctx.fillStyle = glowGrad;
-    ctx.fillRect(0, 0, width, height);
-
-    // Outer bronze border frame
-    const pad = 12;
-    ctx.strokeStyle = 'rgba(154, 107, 50, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(pad, pad, width - pad * 2, height - pad * 2);
-
-    // Corner rivets on outer frame
-    const corners = [
-      [pad + 10, pad + 10],
-      [width - pad - 10, pad + 10],
-      [pad + 10, height - pad - 10],
-      [width - pad - 10, height - pad - 10],
-    ];
-    for (const [cx, cy] of corners) {
-      drawRivet(cx, cy, 4);
-    }
-  }
-
-  /**
    * Draw a small bronze rivet
    */
-  function drawRivet(x, y, r) {
+  function drawRivet(x, y, r = 3.2) {
     const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
     grad.addColorStop(0, '#f3d28f');
-    grad.addColorStop(0.6, '#9a6b32');
-    grad.addColorStop(1, '#3d2510');
+    grad.addColorStop(0.55, '#9a6b32');
+    grad.addColorStop(1, '#3b240f');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -369,33 +467,373 @@
   }
 
   /**
-   * Draw floating ember particles
+   * Draw iron brick walls, I-beam metal supports, and metallic floor
    */
-  function drawEmbers() {
-    for (const e of state.embers) {
-      const progress = e.life / e.maxLife;
-      const alpha = Math.sin(progress * Math.PI) * 0.85;
-      if (alpha <= 0.02) continue;
+  function drawRoomArchitecture() {
+    const { width, height, layout } = state;
+    const floorY = layout.floorY;
 
-      ctx.fillStyle = progress < 0.35
-        ? `rgba(255, 224, 138, ${alpha})`
-        : `rgba(255, 118, 28, ${alpha})`;
+    // 1. Iron brick wall base
+    const wallGrad = ctx.createLinearGradient(0, 0, 0, floorY);
+    wallGrad.addColorStop(0, '#100d0c');
+    wallGrad.addColorStop(0.65, '#1b1512');
+    wallGrad.addColorStop(1, '#120e0c');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(0, 0, width, floorY);
+
+    // Draw staggered iron bricks
+    const brickW = 68;
+    const brickH = 26;
+    const rows = Math.ceil(floorY / brickH);
+    const cols = Math.ceil(width / brickW) + 1;
+
+    for (let r = 0; r < rows; r++) {
+      const y = r * brickH;
+      const offsetX = r % 2 === 0 ? 0 : -brickW * 0.5;
+      for (let c = 0; c < cols; c++) {
+        const x = c * brickW + offsetX;
+        const n = hash2D(c + r * 0.17, r);
+        const lum = Math.floor(20 + n * 16);
+        const warm = Math.floor(n * 8);
+        ctx.fillStyle = `rgb(${lum + warm}, ${lum}, ${Math.max(10, lum - 3)})`;
+        ctx.fillRect(x + 1, y + 1, brickW - 2, brickH - 2);
+
+        // Subtle top bevel highlight
+        ctx.fillStyle = 'rgba(255, 226, 185, 0.045)';
+        ctx.fillRect(x + 1, y + 1, brickW - 2, 2);
+      }
+    }
+
+    // 2. Vertical I-beam metal wall supports
+    const beamPositions = [width * 0.04, width * 0.62, width * 0.96];
+    for (const bx of beamPositions) {
+      const bw = 26;
+      const beamGrad = ctx.createLinearGradient(bx - bw / 2, 0, bx + bw / 2, 0);
+      beamGrad.addColorStop(0, '#110e0d');
+      beamGrad.addColorStop(0.28, '#2f2824');
+      beamGrad.addColorStop(0.55, '#1d1815');
+      beamGrad.addColorStop(1, '#0d0a09');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(bx - bw / 2, 0, bw, floorY);
+
+      ctx.strokeStyle = 'rgba(154, 107, 50, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx - bw / 2, 0, bw, floorY);
+
+      for (let ry = 36; ry < floorY - 20; ry += 72) {
+        drawRivet(bx - 7, ry, 2.3);
+        drawRivet(bx + 7, ry, 2.3);
+      }
+    }
+
+    // Overhead horizontal steel girder
+    ctx.fillStyle = '#1b1614';
+    ctx.fillRect(0, 0, width, 24);
+    ctx.fillStyle = 'rgba(154, 107, 50, 0.35)';
+    ctx.fillRect(0, 22, width, 2);
+
+    // 3. Metallic riveted floor
+    const floorGrad = ctx.createLinearGradient(0, floorY, 0, height);
+    floorGrad.addColorStop(0, '#26201c');
+    floorGrad.addColorStop(0.18, '#1a1614');
+    floorGrad.addColorStop(1, '#0b0908');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, floorY, width, height - floorY);
+
+    // Floor horizon trim bar
+    ctx.fillStyle = '#5c3d1e';
+    ctx.fillRect(0, floorY - 3, width, 5);
+    ctx.fillStyle = '#d7a65c';
+    ctx.fillRect(0, floorY - 3, width, 1.5);
+
+    // Floor steel deck seams
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.lineWidth = 2;
+    const tileStep = 110;
+    for (let x = 0; x < width; x += tileStep) {
       ctx.beginPath();
-      ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+      ctx.moveTo(x, floorY + 2);
+      ctx.lineTo(x + (x - width * 0.5) * 0.18, height);
+      ctx.stroke();
+    }
+
+    // Subtle diamond-plate ticks
+    ctx.strokeStyle = 'rgba(215, 166, 92, 0.05)';
+    ctx.lineWidth = 1;
+    for (let y = floorY + 18; y < height; y += 26) {
+      for (let x = 18; x < width; x += 54) {
+        ctx.beginPath();
+        ctx.moveTo(x - 5, y);
+        ctx.lineTo(x + 5, y + 4);
+        ctx.stroke();
+      }
+    }
+
+    // Warm furnace reflection on the metallic floor
+    const refGrad = ctx.createRadialGradient(
+      layout.furnaceX,
+      floorY + 12,
+      10,
+      layout.furnaceX,
+      floorY + 12,
+      layout.furnaceR * 2.2
+    );
+    const glowA = 0.12 + state.rheostat * 0.22;
+    refGrad.addColorStop(0, `rgba(255, 140, 36, ${glowA})`);
+    refGrad.addColorStop(1, 'rgba(255, 140, 36, 0)');
+    ctx.fillStyle = refGrad;
+    ctx.fillRect(0, floorY, width, height - floorY);
+  }
+
+  /**
+   * Draw overhead exhaust hood, ventilation fan, and connected iron/copper piping
+   */
+  function drawPipingAndVents() {
+    const { width, layout } = state;
+    const { furnaceX, furnaceY, furnaceR, ventX, ventY, ventR, bellowsX, bellowsY, bellowsW, bellowsH } = layout;
+
+    // 1. Horizontal ventilation duct across top
+    const ductY = 38;
+    const ductGrad = ctx.createLinearGradient(0, ductY, 0, ductY + 28);
+    ductGrad.addColorStop(0, '#3a322d');
+    ductGrad.addColorStop(0.5, '#211c19');
+    ductGrad.addColorStop(1, '#120f0d');
+    ctx.fillStyle = ductGrad;
+    ctx.fillRect(0, ductY, width, 28);
+    ctx.strokeStyle = 'rgba(154, 107, 50, 0.35)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0, ductY, width, 28);
+
+    // Flanged duct joints
+    for (let x = 120; x < width; x += 180) {
+      ctx.fillStyle = '#473a30';
+      ctx.fillRect(x - 4, ductY - 3, 8, 34);
+      drawRivet(x, ductY + 6, 2);
+      drawRivet(x, ductY + 22, 2);
+    }
+
+    // 2. Overhead furnace exhaust hood & flue
+    const hoodTopY = ductY + 24;
+    const hoodBottomY = furnaceY - furnaceR - 22;
+    if (hoodBottomY > hoodTopY + 12) {
+      // Vertical flue pipe
+      const flueW = furnaceR * 0.72;
+      const flueGrad = ctx.createLinearGradient(furnaceX - flueW / 2, 0, furnaceX + flueW / 2, 0);
+      flueGrad.addColorStop(0, '#14100e');
+      flueGrad.addColorStop(0.4, '#362d28');
+      flueGrad.addColorStop(0.75, '#221c18');
+      flueGrad.addColorStop(1, '#100c0b');
+      ctx.fillStyle = flueGrad;
+      ctx.fillRect(furnaceX - flueW / 2, hoodTopY, flueW, hoodBottomY - hoodTopY);
+
+      // Slanted hood canopy
+      ctx.beginPath();
+      ctx.moveTo(furnaceX - flueW * 0.56, hoodBottomY - 34);
+      ctx.lineTo(furnaceX + flueW * 0.56, hoodBottomY - 34);
+      ctx.lineTo(furnaceX + furnaceR * 1.18, hoodBottomY + 8);
+      ctx.lineTo(furnaceX - furnaceR * 1.18, hoodBottomY + 8);
+      ctx.closePath();
+      ctx.fillStyle = '#241e1a';
+      ctx.fill();
+      ctx.strokeStyle = '#9a6b32';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Hood rim rivets
+      for (let i = -3; i <= 3; i++) {
+        drawRivet(furnaceX + i * (furnaceR * 0.3), hoodBottomY + 1, 2.5);
+      }
+    }
+
+    // 3. Spinning circular intake ventilation fan
+    ctx.save();
+    ctx.translate(ventX, ventY);
+
+    ctx.fillStyle = '#120f0e';
+    ctx.beginPath();
+    ctx.arc(0, 0, ventR + 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#8c612d';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // Spinning blades
+    ctx.save();
+    ctx.rotate(state.fanAngle);
+    for (let i = 0; i < 6; i++) {
+      ctx.rotate(Math.PI / 3);
+      ctx.fillStyle = '#3a3029';
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.lineTo(ventR - 3, -9);
+      ctx.lineTo(ventR - 3, 5);
+      ctx.lineTo(0, 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Fan hub and grille cross
+    ctx.strokeStyle = 'rgba(154, 107, 50, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-ventR, 0);
+    ctx.lineTo(ventR, 0);
+    ctx.moveTo(0, -ventR);
+    ctx.lineTo(0, ventR);
+    ctx.stroke();
+
+    drawRivet(0, 0, 5.5);
+    ctx.restore();
+
+    // 4. Copper bellows pipe linking bellows housing to furnace
+    const pipeStartX = bellowsX + bellowsW;
+    const pipeStartY = bellowsY + bellowsH * 0.42;
+    const pipeEndX = furnaceX - furnaceR + 6;
+    const pipeEndY = Math.min(layout.floorY - 40, furnaceY + furnaceR * 0.25);
+
+    ctx.strokeStyle = '#382212';
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pipeStartX, pipeStartY);
+    ctx.lineTo((pipeStartX + pipeEndX) * 0.5, pipeStartY);
+    ctx.lineTo((pipeStartX + pipeEndX) * 0.5, pipeEndY);
+    ctx.lineTo(pipeEndX, pipeEndY);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#9a6b32';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    ctx.strokeStyle = '#d7a65c';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 5. Overhead power conduit linking Rheostat station toward the furnace
+    const conduitY = layout.floorY - 12;
+    ctx.strokeStyle = '#2e1f14';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(furnaceX + furnaceR * 0.7, conduitY);
+    ctx.lineTo(layout.dialX, conduitY);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 148, 41, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  /**
+   * Draw animated blacksmith bellows machinery beside the furnace
+   */
+  function drawBellows() {
+    const { bellowsX, bellowsY, bellowsW, bellowsH } = state.layout;
+    const pump = Math.sin(state.bellowsPhase) * (4 + state.rheostat * 10);
+
+    ctx.save();
+    // Wooden/iron support frame shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillRect(bellowsX + 8, bellowsY + bellowsH + 2, bellowsW - 10, 10);
+
+    // Lower stationary iron plate
+    ctx.fillStyle = '#241c17';
+    ctx.fillRect(bellowsX, bellowsY + bellowsH - 10, bellowsW, 12);
+    ctx.strokeStyle = '#8c612d';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bellowsX, bellowsY + bellowsH - 10, bellowsW, 12);
+
+    // Pleated leather bellows accordion
+    const topY = bellowsY + 14 + pump;
+    const botY = bellowsY + bellowsH - 10;
+    const pleats = 4;
+    ctx.fillStyle = '#3b2418';
+    ctx.strokeStyle = '#1b0f09';
+    ctx.lineWidth = 1.5;
+
+    for (let i = 0; i < pleats; i++) {
+      const y1 = topY + ((botY - topY) * i) / pleats;
+      const y2 = topY + ((botY - topY) * (i + 1)) / pleats;
+      const inset = i % 2 === 0 ? 4 : 12;
+      ctx.beginPath();
+      ctx.moveTo(bellowsX + inset, y1);
+      ctx.lineTo(bellowsX + bellowsW - 6, y1);
+      ctx.lineTo(bellowsX + bellowsW - 6, y2);
+      ctx.lineTo(bellowsX + inset + 6, y2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Upper hinged bronze-trimmed paddle
+    ctx.fillStyle = '#382a20';
+    ctx.fillRect(bellowsX - 4, topY - 12, bellowsW + 8, 12);
+    ctx.strokeStyle = '#d7a65c';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bellowsX - 4, topY - 12, bellowsW + 8, 12);
+
+    drawRivet(bellowsX + 8, topY - 6, 2.4);
+    drawRivet(bellowsX + bellowsW - 8, topY - 6, 2.4);
+
+    // Small label
+    ctx.fillStyle = 'rgba(215, 166, 92, 0.72)';
+    ctx.font = '700 11px Rajdhani, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BELLOWS', bellowsX + bellowsW * 0.5, bellowsY + bellowsH + 22);
+    ctx.restore();
+  }
+
+  /**
+   * Draw animated layered fire flames inside the furnace hearth
+   */
+  function drawFurnaceFlames(radius, normTemp) {
+    const flameCount = 7;
+    const baseHeight = radius * (0.48 + normTemp * 0.72);
+
+    for (let i = 0; i < flameCount; i++) {
+      const t = i / (flameCount - 1) - 0.5;
+      const x = t * radius * 1.18;
+      const sway = Math.sin(state.time * (5.2 + i * 0.6) + i * 1.7) * 9;
+      const h = baseHeight * (0.72 + Math.sin(state.time * 7.5 + i * 2.1) * 0.22) * (1 - Math.abs(t) * 0.55);
+      const w = radius * 0.26;
+
+      // Outer orange flame
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 108, 22, 0.85)' : 'rgba(226, 62, 12, 0.8)';
+      ctx.beginPath();
+      ctx.moveTo(x - w, radius * 0.55);
+      ctx.quadraticCurveTo(x - w * 0.4, radius * 0.45 - h * 0.6, x + sway, radius * 0.45 - h);
+      ctx.quadraticCurveTo(x + w * 0.6, radius * 0.45 - h * 0.45, x + w, radius * 0.55);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner bright core flame
+      ctx.fillStyle = 'rgba(255, 226, 132, 0.78)';
+      ctx.beginPath();
+      ctx.moveTo(x - w * 0.45, radius * 0.55);
+      ctx.quadraticCurveTo(x, radius * 0.5 - h * 0.45, x + sway * 0.6, radius * 0.5 - h * 0.65);
+      ctx.quadraticCurveTo(x + w * 0.3, radius * 0.5 - h * 0.3, x + w * 0.45, radius * 0.55);
+      ctx.closePath();
       ctx.fill();
     }
   }
 
   /**
-   * Draw the interactive Cinder-Hearth furnace core
+   * Draw the large glowing Cinder-Hearth furnace
    */
   function drawFurnace() {
     const { furnaceX, furnaceY, furnaceR } = state.layout;
     const normTemp = clamp((state.hearthTemp - 220) / 1230, 0, 1);
-    const pulse = 0.94 + Math.sin(state.time * (2.6 + normTemp * 5)) * 0.06;
+    const pulse = 0.94 + Math.sin(state.time * (2.8 + normTemp * 5)) * 0.06;
 
     ctx.save();
     ctx.translate(furnaceX, furnaceY);
+
+    // Pedestal base shadow & masonry block
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(0, furnaceR + 28, furnaceR * 1.15, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
 
     // Outer bronze housing ring
     const ringGrad = ctx.createLinearGradient(-furnaceR, -furnaceR, furnaceR, furnaceR);
@@ -404,79 +842,246 @@
     ringGrad.addColorStop(1, '#382311');
     ctx.fillStyle = ringGrad;
     ctx.beginPath();
-    ctx.arc(0, 0, furnaceR + 18, 0, Math.PI * 2);
+    ctx.arc(0, 0, furnaceR + 20, 0, Math.PI * 2);
     ctx.fill();
 
     // Inner dark iron bezel
     ctx.fillStyle = '#181412';
     ctx.beginPath();
-    ctx.arc(0, 0, furnaceR + 4, 0, Math.PI * 2);
+    ctx.arc(0, 0, furnaceR + 5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Molten core glow
-    const coreGrad = ctx.createRadialGradient(0, 0, furnaceR * 0.1, 0, 0, furnaceR * pulse);
-    coreGrad.addColorStop(0, '#fff2c2');
-    coreGrad.addColorStop(0.32, normTemp > 0.4 ? '#ff9d2e' : '#c44d15');
-    coreGrad.addColorStop(0.7, '#7a1c08');
-    coreGrad.addColorStop(1, '#1d0d08');
-    ctx.fillStyle = coreGrad;
+    // Clip interior for molten core + animated flames
+    ctx.save();
     ctx.beginPath();
     ctx.arc(0, 0, furnaceR, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Molten core glow
+    const coreGrad = ctx.createRadialGradient(0, furnaceR * 0.2, furnaceR * 0.1, 0, 0, furnaceR * pulse * 1.05);
+    coreGrad.addColorStop(0, '#fff2c2');
+    coreGrad.addColorStop(0.36, normTemp > 0.35 ? '#ff9d2e' : '#c44d15');
+    coreGrad.addColorStop(0.75, '#7a1c08');
+    coreGrad.addColorStop(1, '#1d0d08');
+    ctx.fillStyle = coreGrad;
+    ctx.fillRect(-furnaceR, -furnaceR, furnaceR * 2, furnaceR * 2);
+
+    // Animated fire
+    drawFurnaceFlames(furnaceR, normTemp);
+
+    // Glowing coal bed along bottom
+    ctx.fillStyle = '#26110a';
+    ctx.beginPath();
+    ctx.ellipse(0, furnaceR * 0.78, furnaceR * 0.95, furnaceR * 0.32, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Furnace grate bars
-    ctx.strokeStyle = 'rgba(26, 20, 16, 0.86)';
-    ctx.lineWidth = Math.max(6, furnaceR * 0.065);
-    const barOffsets = [-0.52, 0, 0.52];
-    for (const offset of barOffsets) {
-      const bx = offset * furnaceR;
-      const halfH = Math.sqrt(Math.max(0, furnaceR * furnaceR - bx * bx));
+    for (let i = -4; i <= 4; i++) {
+      const cx = i * furnaceR * 0.18;
+      const cy = furnaceR * 0.7 + (i % 2 === 0 ? -4 : 6);
+      ctx.fillStyle = normTemp > 0.3 ? '#ff7c1a' : '#8c2d0c';
       ctx.beginPath();
-      ctx.moveTo(bx, -halfH);
-      ctx.lineTo(bx, halfH);
+      ctx.ellipse(cx, cy, 12, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Iron furnace grate bars
+    ctx.strokeStyle = 'rgba(22, 16, 13, 0.88)';
+    ctx.lineWidth = Math.max(6, furnaceR * 0.062);
+    for (const offset of [-0.52, 0, 0.52]) {
+      const bx = offset * furnaceR;
+      ctx.beginPath();
+      ctx.moveTo(bx, -furnaceR);
+      ctx.lineTo(bx, furnaceR);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Housing rivets
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      drawRivet(Math.cos(a) * (furnaceR + 12.5), Math.sin(a) * (furnaceR + 12.5), 3.6);
+    }
+
+    // Temperature gauge strip integrated below furnace (only in PLAYING/PAUSED)
+    if (state.mode !== GameState.MENU) {
+      const barW = furnaceR * 2.05;
+      const barH = 14;
+      const barX = -barW / 2;
+      const barY = furnaceR + 34;
+
+      ctx.fillStyle = '#120e0c';
+      ctx.fillRect(barX, barY, barW, barH);
+      ctx.strokeStyle = '#9a6b32';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(barX, barY, barW, barH);
+
+      const tLow = clamp((state.targetTemp - state.targetBandHalfWidth - 220) / 1230, 0, 1);
+      const tHigh = clamp((state.targetTemp + state.targetBandHalfWidth - 220) / 1230, 0, 1);
+      ctx.fillStyle = 'rgba(130, 224, 120, 0.34)';
+      ctx.fillRect(barX + tLow * barW, barY + 1, (tHigh - tLow) * barW, barH - 2);
+
+      const markerX = barX + normTemp * barW;
+      ctx.fillStyle = '#ffd98a';
+      ctx.fillRect(markerX - 2.5, barY - 4, 5, barH + 8);
+
+      ctx.fillStyle = '#e8c48b';
+      ctx.font = '700 13px Rajdhani, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        `HEARTH ${Math.round(state.hearthTemp)}°C  |  TARGET ${Math.round(state.targetTemp)}°C`,
+        0,
+        barY + 32
+      );
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Draw the conveyor belt working area with moving slats and glowing ingots
+   */
+  function drawConveyorBelt() {
+    const { conveyorX, conveyorY, conveyorW, conveyorH } = state.layout;
+    const rollerR = conveyorH * 0.5;
+
+    ctx.save();
+    // Cast shadow beneath conveyor
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillRect(conveyorX + 8, conveyorY + conveyorH + 14, conveyorW - 16, 10);
+
+    // Support legs
+    ctx.fillStyle = '#241e1a';
+    const legPositions = [conveyorX + 26, conveyorX + conveyorW * 0.5, conveyorX + conveyorW - 26];
+    for (const lx of legPositions) {
+      ctx.fillRect(lx - 6, conveyorY + conveyorH - 4, 12, 26);
+      ctx.strokeStyle = 'rgba(154, 107, 50, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx - 6, conveyorY + conveyorH - 4, 12, 26);
+    }
+
+    // Conveyor frame body
+    ctx.fillStyle = '#1b1614';
+    ctx.beginPath();
+    ctx.roundRect(conveyorX, conveyorY, conveyorW, conveyorH, rollerR);
+    ctx.fill();
+    ctx.strokeStyle = '#7c5325';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Animated belt slats
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(conveyorX + 4, conveyorY + 3, conveyorW - 8, conveyorH - 6, rollerR - 3);
+    ctx.clip();
+
+    ctx.fillStyle = '#2d2622';
+    for (let x = conveyorX - 36 + state.beltOffset; x < conveyorX + conveyorW + 36; x += 36) {
+      ctx.fillRect(x, conveyorY + 3, 18, conveyorH - 6);
+    }
+    ctx.restore();
+
+    // End rollers
+    for (const rx of [conveyorX + rollerR, conveyorX + conveyorW - rollerR]) {
+      ctx.fillStyle = '#5c4630';
+      ctx.beginPath();
+      ctx.arc(rx, conveyorY + rollerR, rollerR - 4, 0, Math.PI * 2);
+      ctx.fill();
+      drawRivet(rx, conveyorY + rollerR, 3);
+    }
+
+    // Heated metal ingots sliding along top of belt
+    for (const ingot of state.ingots) {
+      const ix = conveyorX + ingot.progress * conveyorW;
+      if (ix < conveyorX - 30 || ix > conveyorX + conveyorW + 30) continue;
+
+      const iw = 38;
+      const ih = 14;
+      const iy = conveyorY - ih + 3;
+
+      const glowAlpha = clamp(ingot.heat * 0.55, 0, 0.55);
+      const glow = ctx.createRadialGradient(ix, iy + ih / 2, 4, ix, iy + ih / 2, 34);
+      glow.addColorStop(0, `rgba(255, 130, 32, ${glowAlpha})`);
+      glow.addColorStop(1, 'rgba(255, 130, 32, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(ix - 36, iy - 22, 72, 58);
+
+      const r = Math.floor(75 + ingot.heat * 180);
+      const g = Math.floor(42 + ingot.heat * 128);
+      const b = Math.floor(28 + ingot.heat * 26);
+      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+      ctx.beginPath();
+      ctx.moveTo(ix - iw * 0.5, iy + ih);
+      ctx.lineTo(ix - iw * 0.36, iy);
+      ctx.lineTo(ix + iw * 0.36, iy);
+      ctx.lineTo(ix + iw * 0.5, iy + ih);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 224, 150, 0.35)';
+      ctx.lineWidth = 1;
       ctx.stroke();
     }
 
-    // Ring rivets
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      drawRivet(Math.cos(a) * (furnaceR + 11), Math.sin(a) * (furnaceR + 11), 3.6);
+    ctx.restore();
+  }
+
+  /**
+   * Draw the Rheostat control station console and interactive brass dial
+   */
+  function drawRheostatStation() {
+    const { dialX, dialY, dialR, floorY } = state.layout;
+    const panelW = dialR * 2 + 64;
+    const panelH = dialR * 2 + 86;
+    const panelX = dialX - panelW / 2;
+    const panelY = dialY - dialR - 36;
+
+    ctx.save();
+    // Console pedestal to floor
+    if (floorY > panelY + panelH - 6) {
+      ctx.fillStyle = '#1b1614';
+      ctx.fillRect(dialX - 28, panelY + panelH - 6, 56, floorY - (panelY + panelH - 6) + 12);
+      ctx.strokeStyle = 'rgba(154, 107, 50, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(dialX - 28, panelY + panelH - 6, 56, floorY - (panelY + panelH - 6) + 12);
     }
 
-    // Temperature gauge arc below furnace
-    const barW = furnaceR * 2.1;
-    const barH = 14;
-    const barX = -barW / 2;
-    const barY = furnaceR + 40;
+    // Console housing shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(panelX + 8, panelY + 8, panelW, panelH);
 
-    ctx.fillStyle = '#120e0c';
-    ctx.fillRect(barX, barY, barW, barH);
+    // Metallic bronze-framed console box
+    const boxGrad = ctx.createLinearGradient(panelX, panelY, panelX + panelW, panelY + panelH);
+    boxGrad.addColorStop(0, '#302823');
+    boxGrad.addColorStop(1, '#141110');
+    ctx.fillStyle = boxGrad;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, panelH, 8);
+    ctx.fill();
     ctx.strokeStyle = '#9a6b32';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Corner rivets on console
+    drawRivet(panelX + 12, panelY + 12, 3);
+    drawRivet(panelX + panelW - 12, panelY + 12, 3);
+    drawRivet(panelX + 12, panelY + panelH - 12, 3);
+    drawRivet(panelX + panelW - 12, panelY + panelH - 12, 3);
+
+    // Status indicator lamp (green when inside target heat band, amber otherwise)
+    const inBand = Math.abs(state.hearthTemp - state.targetTemp) <= state.targetBandHalfWidth;
+    const lampX = panelX + panelW - 26;
+    const lampY = panelY + 24;
+    ctx.fillStyle = inBand ? '#6fe376' : '#ff9429';
+    ctx.beginPath();
+    ctx.arc(lampX, lampY, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#2b1d12';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(barX, barY, barW, barH);
-
-    // Target heat band highlight
-    const tLow = clamp((state.targetTemp - state.targetBandHalfWidth - 220) / 1230, 0, 1);
-    const tHigh = clamp((state.targetTemp + state.targetBandHalfWidth - 220) / 1230, 0, 1);
-    ctx.fillStyle = 'rgba(130, 224, 120, 0.28)';
-    ctx.fillRect(barX + tLow * barW, barY + 1, (tHigh - tLow) * barW, barH - 2);
-
-    // Current temperature marker
-    const markerX = barX + normTemp * barW;
-    ctx.fillStyle = '#ffd98a';
-    ctx.fillRect(markerX - 2.5, barY - 4, 5, barH + 8);
-
-    // Label
-    ctx.fillStyle = '#d7a65c';
-    ctx.font = '700 13px Rajdhani, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `HEARTH ${Math.round(state.hearthTemp)}°C  |  TARGET ${Math.round(state.targetTemp)}°C`,
-      0,
-      barY + 34
-    );
+    ctx.stroke();
 
     ctx.restore();
+
+    // Draw interactive brass dial on top of console
+    drawRheostatDial();
   }
 
   /**
@@ -484,24 +1089,12 @@
    */
   function drawRheostatDial() {
     const { dialX, dialY, dialR } = state.layout;
-    const startAngle = Math.PI * 0.75; // 135 deg
-    const sweep = Math.PI * 1.5; // 270 deg
+    const startAngle = Math.PI * 0.75;
+    const sweep = Math.PI * 1.5;
     const knobAngle = startAngle + state.rheostat * sweep;
 
     ctx.save();
     ctx.translate(dialX, dialY);
-
-    // Outer bronze plate
-    const plateGrad = ctx.createRadialGradient(-dialR * 0.2, -dialR * 0.2, 8, 0, 0, dialR + 28);
-    plateGrad.addColorStop(0, '#3a3029');
-    plateGrad.addColorStop(1, '#161210');
-    ctx.fillStyle = plateGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, dialR + 26, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#9a6b32';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
 
     // Scale tick marks
     for (let i = 0; i <= 10; i++) {
@@ -558,23 +1151,142 @@
 
     // Label below dial
     ctx.fillStyle = '#d7a65c';
-    ctx.font = '700 13px Rajdhani, sans-serif';
-    ctx.fillText('RHEOSTAT DIAL (DRAG OR W/S)', 0, dialR + 48);
+    ctx.font = '700 12px Rajdhani, sans-serif';
+    ctx.fillText('RHEOSTAT STATION (DRAG OR W/S)', 0, dialR + 36);
 
     ctx.restore();
   }
 
   /**
-   * Render full scene based on current game state
+   * Draw floating smoke/steam puffs
+   */
+  function drawSmoke() {
+    for (const puff of state.smoke) {
+      const progress = puff.life / puff.maxLife;
+      const alpha = Math.sin(progress * Math.PI) * 0.12;
+      if (alpha <= 0.005) continue;
+
+      ctx.fillStyle = `rgba(185, 168, 152, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(puff.x, puff.y, puff.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /**
+   * Draw slow floating ember particles
+   */
+  function drawEmbers() {
+    for (const e of state.embers) {
+      const progress = e.life / e.maxLife;
+      const alpha = Math.sin(progress * Math.PI) * 0.85;
+      if (alpha <= 0.02) continue;
+
+      ctx.fillStyle = progress < 0.35
+        ? `rgba(255, 224, 138, ${alpha})`
+        : `rgba(255, 118, 28, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  /**
+   * Draw bright fast-moving sparks from the furnace
+   */
+  function drawSparks() {
+    for (const s of state.sparks) {
+      const alpha = clamp(1 - s.life / s.maxLife, 0, 1);
+      ctx.strokeStyle = `rgba(255, 220, 130, ${alpha})`;
+      ctx.lineWidth = s.size;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x - s.vx * 0.035, s.y - s.vy * 0.035);
+      ctx.stroke();
+    }
+  }
+
+  /**
+   * Draw industrial lighting cones, furnace ambient glow, and outer bronze vignette frame
+   */
+  function drawLightingOverlay() {
+    const { width, height, layout, time, rheostat } = state;
+    const pulse = 0.94 + Math.sin(time * 3.1) * 0.06;
+
+    // Furnace ambient light spill across room
+    const glowIntensity = 0.16 + rheostat * 0.24;
+    const glowGrad = ctx.createRadialGradient(
+      layout.furnaceX,
+      layout.furnaceY,
+      20,
+      layout.furnaceX,
+      layout.furnaceY,
+      Math.max(width, height) * 0.56
+    );
+    glowGrad.addColorStop(0, `rgba(255, 136, 36, ${glowIntensity * pulse})`);
+    glowGrad.addColorStop(0.45, `rgba(170, 50, 14, ${glowIntensity * 0.35 * pulse})`);
+    glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Overhead hanging industrial lamp cone above rheostat station
+    const lampX = layout.dialX;
+    const lampCone = ctx.createLinearGradient(lampX, 40, lampX, layout.dialY + 120);
+    lampCone.addColorStop(0, 'rgba(255, 212, 138, 0.16)');
+    lampCone.addColorStop(1, 'rgba(255, 212, 138, 0)');
+    ctx.fillStyle = lampCone;
+    ctx.beginPath();
+    ctx.moveTo(lampX - 18, 40);
+    ctx.lineTo(lampX + 18, 40);
+    ctx.lineTo(lampX + 190, layout.dialY + 120);
+    ctx.lineTo(lampX - 190, layout.dialY + 120);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle dark vignette around edges
+    const vig = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      Math.min(width, height) * 0.32,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.72
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, 'rgba(4, 3, 2, 0.58)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+
+    // Outer bronze border frame
+    const pad = 10;
+    ctx.strokeStyle = 'rgba(154, 107, 50, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad, pad, width - pad * 2, height - pad * 2);
+
+    drawRivet(pad + 10, pad + 10, 3.8);
+    drawRivet(width - pad - 10, pad + 10, 3.8);
+    drawRivet(pad + 10, height - pad - 10, 3.8);
+    drawRivet(width - pad - 10, height - pad - 10, 3.8);
+  }
+
+  /**
+   * Render full blacksmith bellows room environment
    */
   function render() {
-    drawBackground();
-    drawEmbers();
+    drawRoomArchitecture();
+    drawPipingAndVents();
+    drawSmoke();
+    drawBellows();
+    drawFurnace();
+    drawConveyorBelt();
 
     if (state.mode === GameState.PLAYING || state.mode === GameState.PAUSED) {
-      drawFurnace();
-      drawRheostatDial();
+      drawRheostatStation();
     }
+
+    drawEmbers();
+    drawSparks();
+    drawLightingOverlay();
   }
 
   /**
@@ -585,7 +1297,6 @@
       state.lastFrameTime = timestamp;
     }
 
-    // Clamp dt to avoid jumps when tabbing back in
     const dt = Math.min((timestamp - state.lastFrameTime) / 1000, 0.05);
     state.lastFrameTime = timestamp;
 
@@ -601,7 +1312,6 @@
   function bindEvents() {
     window.addEventListener('resize', resizeCanvas);
 
-    // Pointer listeners on canvas
     canvas.addEventListener('pointerdown', (e) => {
       state.pointer.down = true;
       state.pointer.x = e.clientX;
@@ -643,7 +1353,6 @@
     canvas.addEventListener('pointerup', releasePointer);
     canvas.addEventListener('pointercancel', releasePointer);
 
-    // Keyboard listeners
     window.addEventListener('keydown', (e) => {
       state.keys.add(e.code);
 
@@ -681,7 +1390,6 @@
       state.keys.delete(e.code);
     });
 
-    // Button listeners
     btnPlay.addEventListener('click', () => {
       resetForge();
       setGameState(GameState.PLAYING);
@@ -720,7 +1428,7 @@
    */
   function init() {
     resizeCanvas();
-    initEmbers();
+    initParticles();
     bindEvents();
     syncUI();
     state.rafId = window.requestAnimationFrame(gameLoop);
