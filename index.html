@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cinder-Hearth Rheostat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Rajdhani:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="game-canvas" aria-label="Cinder-Hearth Rheostat game canvas"></canvas>
+
+    <!-- Title Screen Overlay (MENU state) -->
+    <div id="menu-overlay" class="overlay active" role="dialog" aria-labelledby="game-title">
+      <div class="title-plate">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <div class="crest-line" aria-hidden="true">
+          <span class="line-segment"></span>
+          <span class="ember-diamond"></span>
+          <span class="line-segment"></span>
+        </div>
+
+        <p class="subtitle">Industrial Forge Control</p>
+        <h1 id="game-title">Cinder-Hearth<br /><span>Rheostat</span></h1>
+
+        <div class="crest-line lower" aria-hidden="true">
+          <span class="line-segment"></span>
+          <span class="ember-diamond"></span>
+          <span class="line-segment"></span>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-play" class="forge-btn primary" type="button">
+            Play Game
+          </button>
+          <button id="btn-how-to-play" class="forge-btn secondary" type="button">
+            How to Play
+          </button>
+        </div>
+
+        <p class="control-hint">
+          Press <kbd>Enter</kbd> to Start &middot; <kbd>Esc</kbd> or <kbd>P</kbd> to Pause
+        </p>
+      </div>
+    </div>
+
+    <!-- How to Play Modal -->
+    <div id="howto-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+      <div class="modal-plate">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <h2 id="howto-title">How to Play</h2>
+        <div class="modal-body">
+          <p>
+            Operate the forge's brass <strong>Rheostat Dial</strong> to regulate the
+            Cinder-Hearth furnace temperature and keep the molten glow inside the
+            target heat band.
+          </p>
+          <ul class="instructions-list">
+            <li>
+              <span class="key-badge">Mouse Drag</span>
+              Click and drag the rheostat dial clockwise or counter-clockwise to adjust power.
+            </li>
+            <li>
+              <span class="key-badge">W / S</span> or <span class="key-badge">&uarr; / &darr;</span>
+              Fine-tune the rheostat coil resistance up or down.
+            </li>
+            <li>
+              <span class="key-badge">A / D</span> or <span class="key-badge">&larr; / &rarr;</span>
+              Step the dial in smaller increments.
+            </li>
+            <li>
+              <span class="key-badge">P / Esc</span>
+              Pause or resume the forge simulation at any time.
+            </li>
+          </ul>
+        </div>
+        <button id="btn-close-howto" class="forge-btn primary" type="button">
+          Back to Forge
+        </button>
+      </div>
+    </div>
+
+    <!-- Pause Overlay (PAUSED state) -->
+    <div id="pause-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="modal-plate compact">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <h2 id="pause-title">Forge Paused</h2>
+        <p class="pause-sub">Bellows damped. Heat holding steady.</p>
+        <div class="menu-actions">
+          <button id="btn-resume" class="forge-btn primary" type="button">
+            Resume
+          </button>
+          <button id="btn-restart" class="forge-btn secondary" type="button">
+            Reset Hearth
+          </button>
+          <button id="btn-main-menu" class="forge-btn ghost" type="button">
+            Main Menu
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-Game Minimal HUD (PLAYING state) -->
+    <div id="hud-bar" aria-live="polite">
+      <div class="hud-chip">
+        <span class="hud-label">State</span>
+        <span id="hud-state" class="hud-value">PLAYING</span>
+      </div>
+      <div class="hud-chip">
+        <span class="hud-label">Hearth Temp</span>
+        <span id="hud-temp" class="hud-value">680&deg;C</span>
+      </div>
+      <div class="hud-chip">
+        <span class="hud-label">Rheostat</span>
+        <span id="hud-power" class="hud-value">42%</span>
+      </div>
+      <button id="btn-pause" class="hud-btn" type="button" aria-label="Pause game">
+        Pause
+      </button>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
