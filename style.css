@@ -377,6 +377,59 @@ kbd {
   transform: translateY(-1px);
 }
 
+.hud-goal-chip {
+  flex-wrap: wrap;
+}
+
+.hud-progress-track {
+  width: 68px;
+  height: 6px;
+  background: rgba(15, 12, 10, 0.9);
+  border: 1px solid rgba(154, 107, 50, 0.55);
+  border-radius: 99px;
+  overflow: hidden;
+  align-self: center;
+}
+
+.hud-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff9429, #6fe376);
+  transition: width 0.2s ease;
+}
+
+.tutorial-dots {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.tutorial-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(154, 107, 50, 0.35);
+  border: 1px solid var(--bronze-dark);
+}
+
+.tutorial-dot.active {
+  background: var(--ember-bright);
+  box-shadow: 0 0 8px rgba(255, 148, 41, 0.8);
+}
+
+.tutorial-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.tutorial-actions .forge-btn {
+  width: 140px;
+  padding: 10px 14px;
+  font-size: 0.92rem;
+}
+
 @media (max-width: 520px) {
   .title-plate,
   .modal-plate {

@@ -40,6 +40,70 @@
   const hudStateEl = document.getElementById('hud-state');
   const hudTempEl = document.getElementById('hud-temp');
   const hudPowerEl = document.getElementById('hud-power');
+  const hudOhmsEl = document.getElementById('hud-ohms');
+  const hudProgressFillEl = document.getElementById('hud-progress-fill');
+  const tutorialOverlay = document.getElementById('tutorial-overlay');
+  const tutorialStepBadgeEl = document.getElementById('tutorial-step-badge');
+  const tutorialTitleEl = document.getElementById('tutorial-title');
+  const tutorialBodyEl = document.getElementById('tutorial-body');
+  const tutorialDotsEl = document.getElementById('tutorial-dots');
+  const btnTutorial = document.getElementById('btn-tutorial');
+  const btnTutPrev = document.getElementById('btn-tut-prev');
+  const btnTutNext = document.getElementById('btn-tut-next');
+  const btnTutClose = document.getElementById('btn-tut-close');
+
+  const TUTORIAL_STEPS = [
+    {
+      title: '1. Adjust Coil Resistance',
+      body: 'Click and drag either bronze slider handle on the Dual-Node Rheostat, or use Arrow Left/Right keys to raise or lower coil resistance (10–100 Ω).',
+    },
+    {
+      title: '2. Resistance & Conveyor Speed',
+      body: 'Higher resistance (Ω) slows the conveyor belt down. Lower resistance (Ω) speeds the belt up so cargo moves faster toward the exit.',
+    },
+    {
+      title: '3. Control Two Rheostat Nodes',
+      body: 'NODE A controls Belt A (top feed). NODE B controls Belt B (bottom output). Press Tab to switch active keyboard node, or drag either slider directly.',
+    },
+    {
+      title: '4. Prevent Cargo Collisions',
+      body: 'Watch the spacing between moving ingots, billets, and crates. Keep collisions under 3 to avoid Forge Failure.',
+    },
+    {
+      title: '5. Complete Level 1',
+      body: 'Safely transfer 10 metallic cargo objects to the belt endpoints before the 60s timer runs out. Press R anytime to reset resistance.',
+    },
+  ];
+  let tutorialIndex = 0;
+
+  function renderTutorialStep() {
+    if (!tutorialOverlay) return;
+    const step = TUTORIAL_STEPS[tutorialIndex];
+    if (tutorialStepBadgeEl) tutorialStepBadgeEl.textContent = `Step ${tutorialIndex + 1} of ${TUTORIAL_STEPS.length}`;
+    if (tutorialTitleEl) tutorialTitleEl.textContent = step.title;
+    if (tutorialBodyEl) tutorialBodyEl.textContent = step.body;
+    if (btnTutPrev) btnTutPrev.disabled = tutorialIndex === 0;
+    if (btnTutNext) btnTutNext.textContent = tutorialIndex === TUTORIAL_STEPS.length - 1 ? 'Start Forge' : 'Next';
+    if (tutorialDotsEl) {
+      tutorialDotsEl.innerHTML = TUTORIAL_STEPS.map(
+        (_, i) => `<span class="tutorial-dot${i === tutorialIndex ? ' active' : ''}"></span>`
+      ).join('');
+    }
+  }
+
+  function openTutorial(stepIdx = 0) {
+    tutorialIndex = clamp(stepIdx, 0, TUTORIAL_STEPS.length - 1);
+    renderTutorialStep();
+    if (tutorialOverlay) tutorialOverlay.classList.add('active');
+    if (state.mode === GameState.PLAYING) {
+      setGameState(GameState.PAUSED);
+    }
+  }
+
+  function closeTutorial() {
+    if (tutorialOverlay) tutorialOverlay.classList.remove('active');
+  }
+
   const hudBeltAEl = document.getElementById('hud-belt-a');
   const hudBeltBEl = document.getElementById('hud-belt-b');
   const hudTransfersEl = document.getElementById('hud-transfers');
@@ -1421,6 +1485,11 @@
 
     if (hudBeltAEl) hudBeltAEl.textContent = `${Math.round(state.conveyorSpeeds.belt1)} px/s`;
     if (hudBeltBEl) hudBeltBEl.textContent = `${Math.round(state.conveyorSpeeds.belt2)} px/s`;
+    if (hudOhmsEl) hudOhmsEl.textContent = `${rheostatUnit.nodeAOhms}/${rheostatUnit.nodeBOhms} Ω`;
+    if (hudProgressFillEl) {
+      const pct = clamp((state.transfers / state.levelGoalTransfers) * 100, 0, 100);
+      hudProgressFillEl.style.width = `${pct}%`;
+    }
 
     // Level 1 countdown timer
     state.levelTime = Math.max(0, state.levelTime - dt);
@@ -2356,6 +2425,32 @@
     if (btnWinMenu) {
       btnWinMenu.addEventListener('click', () => {
         setGameState(GameState.MENU);
+      });
+    }
+
+    if (btnTutorial) {
+      btnTutorial.addEventListener('click', () => openTutorial(0));
+    }
+    if (btnTutPrev) {
+      btnTutPrev.addEventListener('click', () => {
+        tutorialIndex = Math.max(0, tutorialIndex - 1);
+        renderTutorialStep();
+      });
+    }
+    if (btnTutNext) {
+      btnTutNext.addEventListener('click', () => {
+        if (tutorialIndex < TUTORIAL_STEPS.length - 1) {
+          tutorialIndex += 1;
+          renderTutorialStep();
+        } else {
+          closeTutorial();
+          if (state.mode === GameState.PAUSED) setGameState(GameState.PLAYING);
+        }
+      });
+    }
+    if (btnTutClose) {
+      btnTutClose.addEventListener('click', () => {
+        closeTutorial();
       });
     }
   }

@@ -133,6 +133,10 @@
         <span id="hud-power" class="hud-value">42%</span>
       </div>
       <div class="hud-chip">
+        <span class="hud-label">Ohms (A/B)</span>
+        <span id="hud-ohms" class="hud-value">42/66 Ω</span>
+      </div>
+      <div class="hud-chip">
         <span class="hud-label">Belt A</span>
         <span id="hud-belt-a" class="hud-value">72 px/s</span>
       </div>
@@ -140,9 +144,12 @@
         <span class="hud-label">Belt B</span>
         <span id="hud-belt-b" class="hud-value">118 px/s</span>
       </div>
-      <div class="hud-chip">
+      <div class="hud-chip hud-goal-chip">
         <span class="hud-label">Goal</span>
         <span id="hud-transfers" class="hud-value">0/10</span>
+        <div class="hud-progress-track" aria-hidden="true">
+          <div id="hud-progress-fill" class="hud-progress-fill"></div>
+        </div>
       </div>
       <div class="hud-chip">
         <span class="hud-label">Time</span>
@@ -152,6 +159,9 @@
         <span class="hud-label">Collisions</span>
         <span id="hud-collisions" class="hud-value">0/3</span>
       </div>
+      <button id="btn-tutorial" class="hud-btn" type="button" aria-label="Open tutorial">
+        Guide
+      </button>
       <button id="btn-pause" class="hud-btn" type="button" aria-label="Pause game">
         Pause
       </button>
@@ -194,6 +204,31 @@
             Main Menu
           </button>
         </div>
+      </div>
+    </div>
+    <!-- Interactive 5-Step Tutorial Overlay -->
+    <div id="tutorial-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="tutorial-title">
+      <div class="modal-plate compact">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <p id="tutorial-step-badge" class="subtitle">Step 1 of 5</p>
+        <h2 id="tutorial-title">Adjust Coil Resistance</h2>
+        <p id="tutorial-body" class="pause-sub">
+          Drag either bronze slider handle or press the arrow keys to raise or lower resistance in ohms (Ω).
+        </p>
+
+        <div id="tutorial-dots" class="tutorial-dots" aria-hidden="true"></div>
+
+        <div class="tutorial-actions">
+          <button id="btn-tut-prev" class="forge-btn secondary" type="button">Prev</button>
+          <button id="btn-tut-next" class="forge-btn primary" type="button">Next</button>
+        </div>
+        <button id="btn-tut-close" class="forge-btn ghost" type="button" style="margin-top: 10px;">
+          Close Guide
+        </button>
       </div>
     </div>
   </div>
