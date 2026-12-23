@@ -140,9 +140,37 @@
         <span class="hud-label">Belt B</span>
         <span id="hud-belt-b" class="hud-value">118 px/s</span>
       </div>
+      <div class="hud-chip">
+        <span class="hud-label">Transfers</span>
+        <span id="hud-transfers" class="hud-value">0</span>
+      </div>
+      <div class="hud-chip">
+        <span class="hud-label">Collisions</span>
+        <span id="hud-collisions" class="hud-value">0/3</span>
+      </div>
       <button id="btn-pause" class="hud-btn" type="button" aria-label="Pause game">
         Pause
       </button>
+    </div>
+    <!-- Game Failure Overlay (GAMEOVER state) -->
+    <div id="gameover-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="gameover-title">
+      <div class="modal-plate compact">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <h2 id="gameover-title">Forge Failure</h2>
+        <p id="gameover-stats" class="pause-sub">Dangerous cargo collision detected.</p>
+        <div class="menu-actions">
+          <button id="btn-retry" class="forge-btn primary" type="button">
+            Retry Forge
+          </button>
+          <button id="btn-fail-menu" class="forge-btn ghost" type="button">
+            Main Menu
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 

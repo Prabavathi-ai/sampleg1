@@ -8,6 +8,7 @@
     MENU: 'MENU',
     PLAYING: 'PLAYING',
     PAUSED: 'PAUSED',
+    GAMEOVER: 'GAMEOVER',
   });
 
   // DOM References
@@ -17,6 +18,8 @@
   const menuOverlay = document.getElementById('menu-overlay');
   const howToOverlay = document.getElementById('howto-overlay');
   const pauseOverlay = document.getElementById('pause-overlay');
+  const gameOverOverlay = document.getElementById('gameover-overlay');
+  const gameOverStatsEl = document.getElementById('gameover-stats');
   const hudBar = document.getElementById('hud-bar');
 
   const btnPlay = document.getElementById('btn-play');
@@ -26,12 +29,73 @@
   const btnResume = document.getElementById('btn-resume');
   const btnRestart = document.getElementById('btn-restart');
   const btnMainMenu = document.getElementById('btn-main-menu');
+  const btnRetry = document.getElementById('btn-retry');
+  const btnFailMenu = document.getElementById('btn-fail-menu');
 
   const hudStateEl = document.getElementById('hud-state');
   const hudTempEl = document.getElementById('hud-temp');
   const hudPowerEl = document.getElementById('hud-power');
   const hudBeltAEl = document.getElementById('hud-belt-a');
   const hudBeltBEl = document.getElementById('hud-belt-b');
+  const hudTransfersEl = document.getElementById('hud-transfers');
+  const hudCollisionsEl = document.getElementById('hud-collisions');
+
+  // Lightweight Web Audio API feedback for collision warnings & metallic impacts
+  let audioCtx = null;
+  function getAudioCtx() {
+    if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctor();
+    }
+    return audioCtx;
+  }
+
+  function playWarningTone() {
+    try {
+      const ac = getAudioCtx();
+      if (!ac || ac.state === 'suspended') return;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(680, ac.currentTime + 0.09);
+      gain.gain.setValueAtTime(0.05, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.12);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.13);
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  function playCollisionClang() {
+    try {
+      const ac = getAudioCtx();
+      if (!ac || ac.state === 'suspended') return;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(190, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(62, ac.currentTime + 0.24);
+      gain.gain.setValueAtTime(0.14, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.26);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.27);
+    } catch {
+      // Audio unavailable
+    }
+  }
+
+  /**
+   * Accurate rectangle-based AABB collision check
+   */
+  function rectsOverlap(a, b) {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  }
 
   /**
    * Configurable mathematical model linking rheostat resistance (Ω) to conveyor belt speed (px/s).
@@ -555,6 +619,14 @@
       ventR: 38,
     },
 
+    // Collision & transfer tracking
+    transfers: 0,
+    collisions: 0,
+    maxCollisions: 3,
+    collisionEvents: [],
+    collisionFlash: 0,
+    warningCooldown: 0,
+
     // Particle pools
     embers: [],
     sparks: [],
@@ -735,6 +807,9 @@
             (this.direction < 0 && item.x <= minX);
 
           if (reachedEnd) {
+            if (state.mode === GameState.PLAYING) {
+              state.transfers += 1;
+            }
             const endX = this.direction > 0 ? this.x + maxX : this.x + minX;
             for (let s = 0; s < 6; s++) {
               state.sparks.push({
@@ -1040,11 +1115,16 @@
     menuOverlay.classList.toggle('active', state.mode === GameState.MENU && !state.howToOpen);
     howToOverlay.classList.toggle('active', state.howToOpen);
     pauseOverlay.classList.toggle('active', state.mode === GameState.PAUSED && !state.howToOpen);
+    if (gameOverOverlay) {
+      gameOverOverlay.classList.toggle('active', state.mode === GameState.GAMEOVER);
+    }
     hudBar.classList.toggle('visible', state.mode !== GameState.MENU);
 
     hudStateEl.textContent = state.mode;
     hudTempEl.textContent = `${Math.round(state.hearthTemp)}°C`;
     hudPowerEl.textContent = `${Math.round(state.rheostat * 100)}%`;
+    if (hudTransfersEl) hudTransfersEl.textContent = String(state.transfers);
+    if (hudCollisionsEl) hudCollisionsEl.textContent = `${state.collisions}/${state.maxCollisions}`;
   }
 
   /**
@@ -1068,14 +1148,119 @@
    * Reset forge readings for a fresh session
    */
   function resetForge() {
-    rheostatUnit.setValue(0.42);
+    rheostatUnit.reset();
     state.rheostat = rheostatUnit.value;
     state.hearthTemp = 680;
     state.targetTemp = 920;
     state.targetDriftTimer = 0;
     state.heatStability = 0;
+    state.transfers = 0;
+    state.collisions = 0;
+    state.collisionEvents = [];
+    state.collisionFlash = 0;
+    state.warningCooldown = 0;
     state.sparks = [];
+    initConveyorBelts();
+    layoutConveyorBelts();
     syncUI();
+  }
+
+  /**
+   * Detect proximity warnings & accurate AABB rectangle collisions between cargo objects
+   */
+  function checkCargoCollisions(dt) {
+    state.collisionFlash = Math.max(0, state.collisionFlash - dt * 2.6);
+    state.warningCooldown = Math.max(0, state.warningCooldown - dt);
+
+    if (state.mode !== GameState.PLAYING) return;
+
+    const warningGap = 28;
+    let anyWarning = false;
+
+    for (const belt of state.conveyorBelts) {
+      const items = belt.cargo;
+      for (const item of items) {
+        item.warning = false;
+        item.hitCooldown = Math.max(0, (item.hitCooldown ?? 0) - dt);
+      }
+
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const a = items[i];
+          const b = items[j];
+          const boxA = a.getBounds ? a.getBounds() : { left: belt.x + a.x - a.w * 0.5, right: belt.x + a.x + a.w * 0.5, top: belt.y - a.h + 3, bottom: belt.y + 3 };
+          const boxB = b.getBounds ? b.getBounds() : { left: belt.x + b.x - b.w * 0.5, right: belt.x + b.x + b.w * 0.5, top: belt.y - b.h + 3, bottom: belt.y + 3 };
+
+          // Proximity warning before impact
+          const gap = Math.max(boxA.left - boxB.right, boxB.left - boxA.right);
+          if (gap >= 0 && gap < warningGap) {
+            a.warning = true;
+            b.warning = true;
+            anyWarning = true;
+          }
+
+          // Accurate rectangle collision check
+          if (rectsOverlap(boxA, boxB)) {
+            // Prevent overlap by separating objects horizontally
+            const overlap = Math.min(boxA.right - boxB.left, boxB.right - boxA.left);
+            const push = Math.max(2, overlap * 0.55);
+            if (a.x <= b.x) {
+              a.x -= push;
+              b.x += push;
+            } else {
+              a.x += push;
+              b.x -= push;
+            }
+
+            if ((a.hitCooldown ?? 0) <= 0 && (b.hitCooldown ?? 0) <= 0) {
+              a.hitCooldown = 0.65;
+              b.hitCooldown = 0.65;
+              state.collisions += 1;
+              state.collisionFlash = 1;
+              state.collisionEvents.push({
+                time: state.time,
+                beltId: belt.id,
+                x: (belt.x + a.x + belt.x + b.x) * 0.5,
+                y: belt.y,
+              });
+
+              playCollisionClang();
+
+              // Collision spark burst
+              const cx = (belt.x + a.x + belt.x + b.x) * 0.5;
+              for (let s = 0; s < 14; s++) {
+                state.sparks.push({
+                  x: cx,
+                  y: belt.y - 4,
+                  vx: (Math.random() - 0.5) * 220,
+                  vy: -(60 + Math.random() * 140),
+                  life: 0,
+                  maxLife: 0.45 + Math.random() * 0.4,
+                  size: 2 + Math.random() * 1.6,
+                });
+              }
+
+              // Trigger game failure on max dangerous collisions
+              if (state.collisions >= state.maxCollisions) {
+                if (gameOverStatsEl) {
+                  gameOverStatsEl.textContent = `Collisions: ${state.collisions}/${state.maxCollisions}  |  Safe Transfers: ${state.transfers}`;
+                }
+                setGameState(GameState.GAMEOVER);
+                return;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (anyWarning && state.warningCooldown <= 0) {
+      state.warningCooldown = 0.85;
+      playWarningTone();
+    }
+
+    if (hudTransfersEl) hudTransfersEl.textContent = String(state.transfers);
+    if (hudCollisionsEl) hudCollisionsEl.textContent = `${state.collisions}/${state.maxCollisions}`;
   }
 
   /**
@@ -1219,6 +1404,8 @@
 
     if (hudBeltAEl) hudBeltAEl.textContent = `${Math.round(state.conveyorSpeeds.belt1)} px/s`;
     if (hudBeltBEl) hudBeltBEl.textContent = `${Math.round(state.conveyorSpeeds.belt2)} px/s`;
+
+    checkCargoCollisions(dt);
 
     // Furnace thermodynamics
     const equilibriumTemp = 220 + state.rheostat * 1230;
@@ -2107,6 +2294,19 @@
     btnMainMenu.addEventListener('click', () => {
       setGameState(GameState.MENU);
     });
+
+    if (btnRetry) {
+      btnRetry.addEventListener('click', () => {
+        resetForge();
+        setGameState(GameState.PLAYING);
+      });
+    }
+
+    if (btnFailMenu) {
+      btnFailMenu.addEventListener('click', () => {
+        setGameState(GameState.MENU);
+      });
+    }
   }
 
   /**
