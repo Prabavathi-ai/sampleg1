@@ -33,102 +33,225 @@
 
   /**
    * Reusable Two-Node Electrical Rheostat Mechanism
-   * Connects Node A and Node B with copper wires, wound resistance coil,
-   * interactive adjustment slider, ohm readouts, and animated energy flow.
+   * Supports independent resistance settings for Node A and Node B with:
+   * - Min/max ohm limits and invalid-input protection
+   * - Smooth slider interpolation
+   * - LOW / MEDIUM / HIGH visual feedback
+   * - Mouse dragging & keyboard arrow controls
+   * - Reset resistance functionality
+   * - Speed factor helpers ready for conveyor speed calculations
    */
   class Rheostat {
     constructor(options = {}) {
-      this.minOhms = options.minOhms ?? 10;
-      this.maxOhms = options.maxOhms ?? 100;
-      this.value = options.initialValue ?? 0.42; // 0 = high power/low R, 1 = low power/high R (or slider ratio)
-      this.resistanceOhms = this.computeOhms(this.value);
-      this.nodeAOhms = 0;
-      this.nodeBOhms = 0;
-      this.updateNodeSplit();
+      this.minOhms = Number.isFinite(options.minOhms) ? options.minOhms : 10;
+      this.maxOhms = Number.isFinite(options.maxOhms) ? options.maxOhms : 100;
+      if (this.maxOhms <= this.minOhms) {
+        this.maxOhms = this.minOhms + 90;
+      }
+
+      const initialA = this.sanitizeRatio(options.initialNodeA ?? options.initialValue ?? 0.35);
+      const initialB = this.sanitizeRatio(options.initialNodeB ?? 0.62);
+
+      this.defaultNodeA = initialA;
+      this.defaultNodeB = initialB;
+
+      this.nodes = {
+        A: {
+          key: 'A',
+          label: 'NODE A',
+          target: initialA,
+          current: initialA,
+          ohms: this.computeOhms(initialA),
+          flash: 0,
+        },
+        B: {
+          key: 'B',
+          label: 'NODE B',
+          target: initialB,
+          current: initialB,
+          ohms: this.computeOhms(initialB),
+          flash: 0,
+        },
+      };
+
+      // Backward-compatible average power ratio (0..1)
+      this.value = 1 - (initialA + initialB) * 0.5;
+      this.resistanceOhms = (this.nodes.A.ohms + this.nodes.B.ohms) * 0.5;
+      this.nodeAOhms = Math.round(this.nodes.A.ohms);
+      this.nodeBOhms = Math.round(this.nodes.B.ohms);
+
+      // Active keyboard selection & pointer state
+      this.activeNode = 'A';
+      this.draggingNode = null;
+      this.dragging = false;
 
       // Geometry (updated on resize / layout)
       this.x = 0;
       this.y = 0;
-      this.width = 250;
-      this.height = 175;
+      this.width = 270;
+      this.height = 224;
       this.sliderX = 0;
-      this.sliderY = 0;
-      this.sliderW = 190;
-      this.sliderH = 26;
+      this.sliderW = 200;
+      this.sliderH = 22;
+      this.sliderAY = 0;
+      this.sliderBY = 0;
+      this.resetBtn = { x: 0, y: 0, w: 74, h: 20 };
 
-      // Animation & feedback state
+      // Animation state
       this.energyPhase = 0;
       this.changeFlash = 0;
-      this.dragging = false;
+    }
+
+    /**
+     * Guard against NaN, Infinity, or non-numeric values and clamp strictly to [0, 1]
+     */
+    sanitizeRatio(val) {
+      const num = Number(val);
+      if (!Number.isFinite(num)) return 0.5;
+      return clamp(num, 0, 1);
     }
 
     computeOhms(ratio) {
-      return this.minOhms + clamp(ratio, 0, 1) * (this.maxOhms - this.minOhms);
+      return this.minOhms + this.sanitizeRatio(ratio) * (this.maxOhms - this.minOhms);
     }
 
-    updateNodeSplit() {
-      this.resistanceOhms = this.computeOhms(this.value);
-      // Split total resistance between Node A (furnace) and Node B (conveyor)
-      this.nodeAOhms = Math.round(this.resistanceOhms);
-      this.nodeBOhms = Math.round(this.minOhms + this.maxOhms - this.resistanceOhms);
+    getResistanceLevel(ohms) {
+      const span = this.maxOhms - this.minOhms;
+      const pct = (ohms - this.minOhms) / span;
+      if (pct < 0.33) {
+        return { label: 'LOW', color: '#6fe376', bg: 'rgba(111, 227, 118, 0.16)' };
+      }
+      if (pct < 0.67) {
+        return { label: 'MED', color: '#ffae42', bg: 'rgba(255, 174, 66, 0.18)' };
+      }
+      return { label: 'HIGH', color: '#ff5d38', bg: 'rgba(255, 93, 56, 0.22)' };
     }
 
-    setValue(nextRatio) {
-      const clamped = clamp(nextRatio, 0, 1);
-      if (Math.abs(clamped - this.value) > 0.0005) {
-        this.value = clamped;
-        this.updateNodeSplit();
+    /**
+     * Set target resistance ratio for a specific node ('A' or 'B')
+     */
+    setNodeValue(nodeKey, nextRatio) {
+      const node = this.nodes[nodeKey];
+      if (!node) return;
+      const sanitized = this.sanitizeRatio(nextRatio);
+      if (Math.abs(sanitized - node.target) > 0.0005) {
+        node.target = sanitized;
+        node.flash = 1;
         this.changeFlash = 1;
       }
     }
 
+    /**
+     * Adjust a specific node (or active node) by delta ratio
+     */
+    adjustNode(nodeKey, delta) {
+      const numDelta = Number(delta);
+      if (!Number.isFinite(numDelta)) return;
+      const node = this.nodes[nodeKey];
+      if (!node) return;
+      this.setNodeValue(nodeKey, node.target + numDelta);
+    }
+
+    /**
+     * Legacy helper: sets both nodes together
+     */
+    setValue(nextRatio) {
+      const sanitized = this.sanitizeRatio(nextRatio);
+      this.setNodeValue('A', sanitized);
+      this.setNodeValue('B', sanitized);
+    }
+
     adjust(delta) {
-      this.setValue(this.value + delta);
+      this.adjustNode(this.activeNode, delta);
+    }
+
+    toggleActiveNode() {
+      this.activeNode = this.activeNode === 'A' ? 'B' : 'A';
+    }
+
+    reset() {
+      this.setNodeValue('A', this.defaultNodeA);
+      this.setNodeValue('B', this.defaultNodeB);
+    }
+
+    /**
+     * Speed multiplier for conveyor belts based on resistance (higher Ω = slower belt)
+     */
+    getSpeedFactor(nodeKey = 'A') {
+      const node = this.nodes[nodeKey] || this.nodes.A;
+      // Low R (0) => 1.5x speed; High R (1) => 0.35x speed
+      return 1.5 - node.current * 1.15;
     }
 
     /**
      * Position the rheostat station relative to canvas layout
      */
     setBounds(centerX, centerY, width, height) {
-      this.x = centerX - width * 0.5;
-      this.y = centerY - height * 0.5;
-      this.width = width;
-      this.height = height;
+      this.width = Math.max(230, width);
+      this.height = Math.max(216, height);
+      this.x = centerX - this.width * 0.5;
+      this.y = centerY - this.height * 0.5;
 
-      this.sliderW = Math.max(120, width - 56);
-      this.sliderH = 28;
+      this.sliderW = Math.max(120, this.width - 52);
+      this.sliderH = 22;
       this.sliderX = centerX - this.sliderW * 0.5;
-      this.sliderY = this.y + height * 0.44;
-    }
+      this.sliderAY = this.y + 72;
+      this.sliderBY = this.y + 132;
 
-    getNodePositions() {
-      const cy = this.y + 42;
-      return {
-        nodeA: { x: this.x + 42, y: cy, label: 'NODE A', ohms: this.nodeAOhms },
-        nodeB: { x: this.x + this.width - 42, y: cy, label: 'NODE B', ohms: this.nodeBOhms },
+      this.resetBtn = {
+        x: this.x + this.width - 86,
+        y: this.y + this.height - 28,
+        w: 72,
+        h: 20,
       };
     }
 
-    hitTestSlider(px, py) {
-      return (
-        px >= this.sliderX - 18 &&
-        px <= this.sliderX + this.sliderW + 18 &&
-        py >= this.sliderY - 22 &&
-        py <= this.sliderY + this.sliderH + 22
-      );
+    hitTestReset(px, py) {
+      const b = this.resetBtn;
+      return px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h;
     }
 
-    setValueFromPointer(px) {
+    hitTestNodeSlider(px, py) {
+      if (px >= this.sliderX - 18 && px <= this.sliderX + this.sliderW + 18) {
+        if (py >= this.sliderAY - 18 && py <= this.sliderAY + this.sliderH + 14) {
+          return 'A';
+        }
+        if (py >= this.sliderBY - 18 && py <= this.sliderBY + this.sliderH + 14) {
+          return 'B';
+        }
+      }
+      return null;
+    }
+
+    hitTestSlider(px, py) {
+      return this.hitTestNodeSlider(px, py) !== null || this.hitTestReset(px, py);
+    }
+
+    setValueFromPointer(px, nodeKey = this.draggingNode || this.activeNode) {
       const ratio = (px - this.sliderX) / this.sliderW;
-      this.setValue(ratio);
+      this.setNodeValue(nodeKey, ratio);
     }
 
     /**
-     * Advance electrical energy flow and visual change feedback
+     * Smoothly interpolate slider positions and advance electrical energy flow
      */
     update(dt, pausedScale = 1) {
-      // Lower resistance => faster energy flow
-      const energySpeed = 0.7 + this.value * 2.4;
+      const smooth = Math.min(1, dt * 12);
+
+      for (const key of ['A', 'B']) {
+        const node = this.nodes[key];
+        node.current += (node.target - node.current) * smooth;
+        node.ohms = this.computeOhms(node.current);
+        node.flash = Math.max(0, node.flash - dt * 2.8);
+      }
+
+      this.nodeAOhms = Math.round(this.nodes.A.ohms);
+      this.nodeBOhms = Math.round(this.nodes.B.ohms);
+      this.resistanceOhms = (this.nodes.A.ohms + this.nodes.B.ohms) * 0.5;
+      // Average inverse resistance acts as normalized furnace power (0..1)
+      this.value = clamp(1 - (this.nodes.A.current + this.nodes.B.current) * 0.5, 0, 1);
+
+      const energySpeed = 0.7 + this.value * 2.5;
       this.energyPhase = (this.energyPhase + dt * energySpeed * pausedScale) % 1;
       this.changeFlash = Math.max(0, this.changeFlash - dt * 2.8);
     }
@@ -137,27 +260,19 @@
      * Draw copper wire segment with animated electrical energy pulses
      */
     drawCopperWire(ctxRef, x1, y1, x2, y2, activeRatio) {
-      // Outer insulated shadow
       ctxRef.strokeStyle = '#331c0d';
-      ctxRef.lineWidth = 8;
+      ctxRef.lineWidth = 6;
       ctxRef.lineCap = 'round';
       ctxRef.beginPath();
       ctxRef.moveTo(x1, y1);
       ctxRef.lineTo(x2, y2);
       ctxRef.stroke();
 
-      // Solid copper core
       ctxRef.strokeStyle = '#c47435';
-      ctxRef.lineWidth = 4;
+      ctxRef.lineWidth = 3;
       ctxRef.stroke();
 
-      // Highlight edge
-      ctxRef.strokeStyle = '#f0ba78';
-      ctxRef.lineWidth = 1.2;
-      ctxRef.stroke();
-
-      // Animated energy pulses traveling along the wire
-      const pulseCount = 3;
+      const pulseCount = 2;
       const glow = 0.4 + activeRatio * 0.6;
       for (let i = 0; i < pulseCount; i++) {
         const t = (this.energyPhase + i / pulseCount) % 1;
@@ -166,20 +281,101 @@
 
         ctxRef.fillStyle = `rgba(255, 228, 130, ${glow})`;
         ctxRef.beginPath();
-        ctxRef.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctxRef.arc(px, py, 2.8, 0, Math.PI * 2);
         ctxRef.fill();
       }
+    }
+
+    /**
+     * Draw a single independent resistance slider track + glowing coil
+     */
+    drawNodeSlider(ctxRef, node, sy, isSelected) {
+      const { sliderX, sliderW, sliderH } = this;
+      const knobX = sliderX + node.current * sliderW;
+      const knobY = sy + sliderH * 0.5;
+      const level = this.getResistanceLevel(node.ohms);
+
+      // Node header & live ohm readout
+      ctxRef.fillStyle = isSelected ? '#fff2c2' : '#d7a65c';
+      ctxRef.font = '700 11px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'left';
+      ctxRef.fillText(
+        `${isSelected ? '▸ ' : ''}${node.label} (BELT ${node.key})`,
+        sliderX,
+        sy - 7
+      );
+
+      // LOW / MED / HIGH badge
+      ctxRef.fillStyle = level.bg;
+      ctxRef.fillRect(sliderX + sliderW - 92, sy - 19, 38, 15);
+      ctxRef.fillStyle = level.color;
+      ctxRef.font = '700 10px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'center';
+      ctxRef.fillText(level.label, sliderX + sliderW - 73, sy - 8);
+
+      // Live ohms value
+      ctxRef.fillStyle = node.flash > 0.15 ? '#fff2c2' : '#f4e6d2';
+      ctxRef.font = '700 12px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'right';
+      ctxRef.fillText(`${Math.round(node.ohms)} Ω`, sliderX + sliderW, sy - 7);
+
+      // Wound glowing coil track
+      const coilTurns = 16;
+      const coilTop = sy + 3;
+      const coilBottom = sy + sliderH - 3;
+      ctxRef.lineWidth = 2.6;
+      ctxRef.lineCap = 'round';
+      for (let i = 0; i < coilTurns; i++) {
+        const t1 = i / coilTurns;
+        const t2 = (i + 1) / coilTurns;
+        const cx1 = sliderX + t1 * sliderW;
+        const cx2 = sliderX + t2 * sliderW;
+        const isHot = t1 <= node.current;
+
+        ctxRef.strokeStyle = isHot ? level.color : '#4f3f33';
+        ctxRef.beginPath();
+        ctxRef.moveTo(cx1, i % 2 === 0 ? coilTop : coilBottom);
+        ctxRef.lineTo(cx2, i % 2 === 0 ? coilBottom : coilTop);
+        ctxRef.stroke();
+      }
+
+      // Rail border
+      ctxRef.strokeStyle = isSelected ? '#d7a65c' : '#6e5235';
+      ctxRef.lineWidth = isSelected ? 1.8 : 1.2;
+      ctxRef.strokeRect(sliderX - 2, sy, sliderW + 4, sliderH);
+
+      // Change pulse ring
+      if (node.flash > 0.02) {
+        const pulseR = 11 + (1 - node.flash) * 16;
+        ctxRef.strokeStyle = level.color;
+        ctxRef.globalAlpha = node.flash * 0.65;
+        ctxRef.lineWidth = 2;
+        ctxRef.beginPath();
+        ctxRef.arc(knobX, knobY, pulseR, 0, Math.PI * 2);
+        ctxRef.stroke();
+        ctxRef.globalAlpha = 1;
+      }
+
+      // Wiper handle
+      const handleGrad = ctxRef.createLinearGradient(knobX - 8, knobY - 12, knobX + 8, knobY + 12);
+      handleGrad.addColorStop(0, '#f3d28f');
+      handleGrad.addColorStop(0.5, '#9a6b32');
+      handleGrad.addColorStop(1, '#3b240f');
+      ctxRef.fillStyle = handleGrad;
+      ctxRef.beginPath();
+      ctxRef.roundRect(knobX - 8, sy - 4, 16, sliderH + 8, 3);
+      ctxRef.fill();
+      ctxRef.strokeStyle = this.draggingNode === node.key ? '#fff2c2' : '#2b1a0c';
+      ctxRef.lineWidth = 1.8;
+      ctxRef.stroke();
     }
 
     /**
      * Draw the full two-node rheostat unit on canvas
      */
     draw(ctxRef, floorY, inTargetBand) {
-      const { x, y, width, height, sliderX, sliderY, sliderW, sliderH } = this;
+      const { x, y, width, height, sliderX, sliderW, sliderAY, sliderBY, resetBtn } = this;
       const centerX = x + width * 0.5;
-      const { nodeA, nodeB } = this.getNodePositions();
-      const knobX = sliderX + this.value * sliderW;
-      const knobY = sliderY + sliderH * 0.5;
 
       ctxRef.save();
 
@@ -196,7 +392,7 @@
       ctxRef.fillStyle = 'rgba(0, 0, 0, 0.52)';
       ctxRef.fillRect(x + 8, y + 8, width, height);
 
-      // Metallic bronze-framed console box
+      // Bronze-framed console housing
       const boxGrad = ctxRef.createLinearGradient(x, y, x + width, y + height);
       boxGrad.addColorStop(0, '#322924');
       boxGrad.addColorStop(1, '#141110');
@@ -208,136 +404,56 @@
       ctxRef.lineWidth = 2.5;
       ctxRef.stroke();
 
-      // Corner rivets
       drawRivet(x + 12, y + 12, 3);
       drawRivet(x + width - 12, y + 12, 3);
       drawRivet(x + 12, y + height - 12, 3);
       drawRivet(x + width - 12, y + height - 12, 3);
 
-      // Title plate
+      // Header
       ctxRef.fillStyle = '#d7a65c';
-      ctxRef.font = '700 11px Rajdhani, sans-serif';
+      ctxRef.font = '700 12px Rajdhani, sans-serif';
       ctxRef.textAlign = 'center';
-      ctxRef.fillText('TWO-NODE RHEOSTAT', centerX, y + 18);
+      ctxRef.fillText('DUAL-NODE RHEOSTAT (10–100 Ω)', centerX, y + 22);
 
-      // Status lamp (green inside target heat band)
+      // Status lamp
       ctxRef.fillStyle = inTargetBand ? '#6fe376' : '#ff9429';
       ctxRef.beginPath();
-      ctxRef.arc(centerX, y + 42, 6, 0, Math.PI * 2);
+      ctxRef.arc(x + width - 22, y + 20, 5, 0, Math.PI * 2);
       ctxRef.fill();
-      ctxRef.strokeStyle = '#2b1d12';
-      ctxRef.lineWidth = 1.5;
-      ctxRef.stroke();
 
-      // Copper wires connecting both nodes to the slider coil bus
-      this.drawCopperWire(ctxRef, nodeA.x, nodeA.y, knobX, sliderY + 2, this.value);
-      this.drawCopperWire(ctxRef, nodeB.x, nodeB.y, knobX, sliderY + 2, 1 - this.value);
-      this.drawCopperWire(ctxRef, nodeA.x, nodeA.y, nodeB.x, nodeB.y, 0.5);
-
-      // Draw Node A & Node B electrical terminals
-      for (const node of [nodeA, nodeB]) {
-        const nodeGlow = ctxRef.createRadialGradient(node.x, node.y, 2, node.x, node.y, 18);
-        nodeGlow.addColorStop(0, 'rgba(255, 160, 48, 0.5)');
-        nodeGlow.addColorStop(1, 'rgba(255, 160, 48, 0)');
-        ctxRef.fillStyle = nodeGlow;
-        ctxRef.beginPath();
-        ctxRef.arc(node.x, node.y, 18, 0, Math.PI * 2);
-        ctxRef.fill();
-
-        ctxRef.fillStyle = '#c98842';
-        ctxRef.beginPath();
-        ctxRef.arc(node.x, node.y, 9, 0, Math.PI * 2);
-        ctxRef.fill();
-        ctxRef.strokeStyle = '#2b1a0c';
-        ctxRef.lineWidth = 2;
-        ctxRef.stroke();
-
-        ctxRef.fillStyle = '#f4e6d2';
-        ctxRef.font = '700 10px Rajdhani, sans-serif';
-        ctxRef.textAlign = 'center';
-        ctxRef.fillText(node.label, node.x, node.y + 21);
-        ctxRef.fillStyle = '#ffd98a';
-        ctxRef.fillText(`${node.ohms} Ω`, node.x, node.y - 13);
-      }
-
-      // Wound glowing resistance coil track
-      const coilTurns = 18;
-      const coilTop = sliderY + 4;
-      const coilBottom = sliderY + sliderH - 4;
-      ctxRef.lineWidth = 3;
-      ctxRef.lineCap = 'round';
-      for (let i = 0; i < coilTurns; i++) {
-        const t1 = i / coilTurns;
-        const t2 = (i + 1) / coilTurns;
-        const cx1 = sliderX + t1 * sliderW;
-        const cx2 = sliderX + t2 * sliderW;
-        const isHot = t1 <= this.value;
-
-        ctxRef.strokeStyle = isHot
-          ? `rgba(255, ${Math.floor(120 + this.value * 80)}, 36, ${0.75 + this.changeFlash * 0.25})`
-          : '#4f3f33';
-        ctxRef.beginPath();
-        ctxRef.moveTo(cx1, i % 2 === 0 ? coilTop : coilBottom);
-        ctxRef.lineTo(cx2, i % 2 === 0 ? coilBottom : coilTop);
-        ctxRef.stroke();
-      }
-
-      // Glowing aura along active coil portion
-      const coilGlow = ctxRef.createLinearGradient(sliderX, sliderY, knobX, sliderY);
-      coilGlow.addColorStop(0, `rgba(255, 118, 22, ${0.18 + this.value * 0.25})`);
-      coilGlow.addColorStop(1, `rgba(255, 200, 96, ${0.1 + this.changeFlash * 0.35})`);
-      ctxRef.fillStyle = coilGlow;
-      ctxRef.fillRect(sliderX, sliderY, Math.max(0, knobX - sliderX), sliderH);
-
-      // Slider rail frame
-      ctxRef.strokeStyle = '#7c5325';
-      ctxRef.lineWidth = 1.5;
-      ctxRef.strokeRect(sliderX - 2, sliderY, sliderW + 4, sliderH);
-
-      // Visual feedback pulse ring when resistance changes
-      if (this.changeFlash > 0.02) {
-        const pulseR = 14 + (1 - this.changeFlash) * 20;
-        ctxRef.strokeStyle = `rgba(255, 217, 138, ${this.changeFlash * 0.7})`;
-        ctxRef.lineWidth = 2;
-        ctxRef.beginPath();
-        ctxRef.arc(knobX, knobY, pulseR, 0, Math.PI * 2);
-        ctxRef.stroke();
-      }
-
-      // Interactive slider wiper handle
-      const handleGrad = ctxRef.createLinearGradient(knobX - 10, knobY - 16, knobX + 10, knobY + 16);
-      handleGrad.addColorStop(0, '#f3d28f');
-      handleGrad.addColorStop(0.5, '#9a6b32');
-      handleGrad.addColorStop(1, '#3b240f');
-      ctxRef.fillStyle = handleGrad;
-      ctxRef.beginPath();
-      ctxRef.roundRect(knobX - 10, sliderY - 5, 20, sliderH + 10, 4);
-      ctxRef.fill();
-      ctxRef.strokeStyle = this.dragging ? '#fff2c2' : '#2b1a0c';
-      ctxRef.lineWidth = 2;
-      ctxRef.stroke();
-
-      // Grip line on handle
-      ctxRef.strokeStyle = '#fff2c2';
-      ctxRef.lineWidth = 2;
-      ctxRef.beginPath();
-      ctxRef.moveTo(knobX, sliderY + 2);
-      ctxRef.lineTo(knobX, sliderY + sliderH - 2);
-      ctxRef.stroke();
-
-      // Ohm readout bar at bottom of console
-      ctxRef.fillStyle = this.changeFlash > 0.15 ? '#fff2c2' : '#f4e6d2';
-      ctxRef.font = '700 18px Cinzel, serif';
-      ctxRef.textAlign = 'center';
-      ctxRef.fillText(
-        `${Math.round(this.resistanceOhms)} Ω  (${Math.round(this.value * 100)}%)`,
-        centerX,
-        y + height - 30
+      // Copper bus wires linking left/right terminals
+      this.drawCopperWire(ctxRef, sliderX - 10, sliderAY + 11, sliderX - 10, sliderBY + 11, 1 - this.nodes.A.current);
+      this.drawCopperWire(
+        ctxRef,
+        sliderX + sliderW + 10,
+        sliderAY + 11,
+        sliderX + sliderW + 10,
+        sliderBY + 11,
+        1 - this.nodes.B.current
       );
 
+      // Draw independent Node A and Node B sliders
+      this.drawNodeSlider(ctxRef, this.nodes.A, sliderAY, this.activeNode === 'A');
+      this.drawNodeSlider(ctxRef, this.nodes.B, sliderBY, this.activeNode === 'B');
+
+      // Footer hint
       ctxRef.fillStyle = '#c2aa8f';
-      ctxRef.font = '700 11px Rajdhani, sans-serif';
-      ctxRef.fillText('DRAG SLIDER OR USE ARROW KEYS', centerX, y + height - 12);
+      ctxRef.font = '700 10px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'left';
+      ctxRef.fillText('TAB: NODE  |  ←→: ADJUST', x + 14, y + height - 14);
+
+      // Reset Ω button
+      ctxRef.fillStyle = '#3b2918';
+      ctxRef.beginPath();
+      ctxRef.roundRect(resetBtn.x, resetBtn.y, resetBtn.w, resetBtn.h, 3);
+      ctxRef.fill();
+      ctxRef.strokeStyle = '#d7a65c';
+      ctxRef.lineWidth = 1.2;
+      ctxRef.stroke();
+      ctxRef.fillStyle = '#f4e6d2';
+      ctxRef.font = '700 10px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'center';
+      ctxRef.fillText('RESET Ω (R)', resetBtn.x + resetBtn.w * 0.5, resetBtn.y + 13);
 
       ctxRef.restore();
     }
@@ -990,10 +1106,10 @@
     rheostatUnit.update(dt, pausedScale);
     state.rheostat = rheostatUnit.value;
 
-    // Modulate conveyor belt speeds smoothly with rheostat power
-    const speedFactor = 0.55 + state.rheostat * 1.1;
+    // Modulate each conveyor belt independently from its corresponding rheostat node
     for (const belt of state.conveyorBelts) {
-      belt.speed = belt.baseSpeed * speedFactor;
+      const nodeKey = belt.id === 'belt-1' ? 'A' : 'B';
+      belt.speed = belt.baseSpeed * rheostatUnit.getSpeedFactor(nodeKey);
     }
 
     // Furnace thermodynamics
@@ -1756,10 +1872,19 @@
       state.pointer.x = e.clientX;
       state.pointer.y = e.clientY;
 
-      if (state.mode === GameState.PLAYING && rheostatUnit.hitTestSlider(e.clientX, e.clientY)) {
+      if (state.mode !== GameState.PLAYING) return;
+
+      if (rheostatUnit.hitTestReset(e.clientX, e.clientY)) {
+        rheostatUnit.reset();
+        return;
+      }
+
+      const hitNode = rheostatUnit.hitTestNodeSlider(e.clientX, e.clientY);
+      if (hitNode) {
+        rheostatUnit.activeNode = hitNode;
+        rheostatUnit.draggingNode = hitNode;
         rheostatUnit.dragging = true;
-        rheostatUnit.setValueFromPointer(e.clientX);
-        state.rheostat = rheostatUnit.value;
+        rheostatUnit.setValueFromPointer(e.clientX, hitNode);
         canvas.setPointerCapture(e.pointerId);
       }
     });
@@ -1769,12 +1894,13 @@
       state.pointer.y = e.clientY;
 
       if (state.mode === GameState.PLAYING) {
-        if (rheostatUnit.dragging) {
-          rheostatUnit.setValueFromPointer(e.clientX);
-          state.rheostat = rheostatUnit.value;
+        if (rheostatUnit.dragging && rheostatUnit.draggingNode) {
+          rheostatUnit.setValueFromPointer(e.clientX, rheostatUnit.draggingNode);
           canvas.style.cursor = 'grabbing';
+        } else if (rheostatUnit.hitTestReset(e.clientX, e.clientY)) {
+          canvas.style.cursor = 'pointer';
         } else {
-          canvas.style.cursor = rheostatUnit.hitTestSlider(e.clientX, e.clientY) ? 'grab' : 'default';
+          canvas.style.cursor = rheostatUnit.hitTestNodeSlider(e.clientX, e.clientY) ? 'grab' : 'default';
         }
       } else {
         canvas.style.cursor = 'default';
@@ -1785,6 +1911,7 @@
       state.pointer.down = false;
       if (rheostatUnit.dragging) {
         rheostatUnit.dragging = false;
+        rheostatUnit.draggingNode = null;
         if (e.pointerId !== undefined && canvas.hasPointerCapture(e.pointerId)) {
           canvas.releasePointerCapture(e.pointerId);
         }
@@ -1797,8 +1924,18 @@
     window.addEventListener('keydown', (e) => {
       state.keys.add(e.code);
 
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) {
         e.preventDefault();
+      }
+
+      if (e.code === 'Tab' && state.mode === GameState.PLAYING) {
+        rheostatUnit.toggleActiveNode();
+        return;
+      }
+
+      if (e.code === 'KeyR' && state.mode === GameState.PLAYING) {
+        rheostatUnit.reset();
+        return;
       }
 
       if (e.code === 'Escape') {
