@@ -9,6 +9,7 @@
     PLAYING: 'PLAYING',
     PAUSED: 'PAUSED',
     GAMEOVER: 'GAMEOVER',
+    WIN: 'WIN',
   });
 
   // DOM References
@@ -20,6 +21,8 @@
   const pauseOverlay = document.getElementById('pause-overlay');
   const gameOverOverlay = document.getElementById('gameover-overlay');
   const gameOverStatsEl = document.getElementById('gameover-stats');
+  const winOverlay = document.getElementById('win-overlay');
+  const winStatsEl = document.getElementById('win-stats');
   const hudBar = document.getElementById('hud-bar');
 
   const btnPlay = document.getElementById('btn-play');
@@ -31,6 +34,8 @@
   const btnMainMenu = document.getElementById('btn-main-menu');
   const btnRetry = document.getElementById('btn-retry');
   const btnFailMenu = document.getElementById('btn-fail-menu');
+  const btnPlayAgain = document.getElementById('btn-play-again');
+  const btnWinMenu = document.getElementById('btn-win-menu');
 
   const hudStateEl = document.getElementById('hud-state');
   const hudTempEl = document.getElementById('hud-temp');
@@ -38,6 +43,7 @@
   const hudBeltAEl = document.getElementById('hud-belt-a');
   const hudBeltBEl = document.getElementById('hud-belt-b');
   const hudTransfersEl = document.getElementById('hud-transfers');
+  const hudTimerEl = document.getElementById('hud-timer');
   const hudCollisionsEl = document.getElementById('hud-collisions');
 
   // Lightweight Web Audio API feedback for collision warnings & metallic impacts
@@ -619,6 +625,12 @@
       ventR: 38,
     },
 
+    // Level 1 objective & timer state (no active dying charcoal drafts in Level 1)
+    level: 1,
+    levelGoalTransfers: 10,
+    levelDuration: 60,
+    levelTime: 60,
+
     // Collision & transfer tracking
     transfers: 0,
     collisions: 0,
@@ -1118,12 +1130,16 @@
     if (gameOverOverlay) {
       gameOverOverlay.classList.toggle('active', state.mode === GameState.GAMEOVER);
     }
+    if (winOverlay) {
+      winOverlay.classList.toggle('active', state.mode === GameState.WIN);
+    }
     hudBar.classList.toggle('visible', state.mode !== GameState.MENU);
 
-    hudStateEl.textContent = state.mode;
+    hudStateEl.textContent = state.mode === GameState.PLAYING ? `LVL ${state.level}` : state.mode;
     hudTempEl.textContent = `${Math.round(state.hearthTemp)}°C`;
     hudPowerEl.textContent = `${Math.round(state.rheostat * 100)}%`;
-    if (hudTransfersEl) hudTransfersEl.textContent = String(state.transfers);
+    if (hudTransfersEl) hudTransfersEl.textContent = `${state.transfers}/${state.levelGoalTransfers}`;
+    if (hudTimerEl) hudTimerEl.textContent = `${Math.max(0, Math.ceil(state.levelTime))}s`;
     if (hudCollisionsEl) hudCollisionsEl.textContent = `${state.collisions}/${state.maxCollisions}`;
   }
 
@@ -1156,6 +1172,7 @@
     state.heatStability = 0;
     state.transfers = 0;
     state.collisions = 0;
+    state.levelTime = state.levelDuration;
     state.collisionEvents = [];
     state.collisionFlash = 0;
     state.warningCooldown = 0;
@@ -1404,6 +1421,27 @@
 
     if (hudBeltAEl) hudBeltAEl.textContent = `${Math.round(state.conveyorSpeeds.belt1)} px/s`;
     if (hudBeltBEl) hudBeltBEl.textContent = `${Math.round(state.conveyorSpeeds.belt2)} px/s`;
+
+    // Level 1 countdown timer
+    state.levelTime = Math.max(0, state.levelTime - dt);
+    if (hudTimerEl) hudTimerEl.textContent = `${Math.ceil(state.levelTime)}s`;
+    if (state.levelTime <= 0 && state.transfers < state.levelGoalTransfers) {
+      if (gameOverStatsEl) {
+        gameOverStatsEl.textContent = `Time expired! Delivered ${state.transfers}/${state.levelGoalTransfers} cargo  |  Collisions: ${state.collisions}`;
+      }
+      setGameState(GameState.GAMEOVER);
+      return;
+    }
+
+    // Level 1 win condition
+    if (state.transfers >= state.levelGoalTransfers) {
+      const elapsed = Math.max(0, Math.round(state.levelDuration - state.levelTime));
+      if (winStatsEl) {
+        winStatsEl.textContent = `Delivered ${state.transfers}/${state.levelGoalTransfers} cargo in ${elapsed}s  |  Collisions: ${state.collisions}`;
+      }
+      setGameState(GameState.WIN);
+      return;
+    }
 
     checkCargoCollisions(dt);
 
@@ -2304,6 +2342,19 @@
 
     if (btnFailMenu) {
       btnFailMenu.addEventListener('click', () => {
+        setGameState(GameState.MENU);
+      });
+    }
+
+    if (btnPlayAgain) {
+      btnPlayAgain.addEventListener('click', () => {
+        resetForge();
+        setGameState(GameState.PLAYING);
+      });
+    }
+
+    if (btnWinMenu) {
+      btnWinMenu.addEventListener('click', () => {
         setGameState(GameState.MENU);
       });
     }

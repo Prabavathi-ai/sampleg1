@@ -141,8 +141,12 @@
         <span id="hud-belt-b" class="hud-value">118 px/s</span>
       </div>
       <div class="hud-chip">
-        <span class="hud-label">Transfers</span>
-        <span id="hud-transfers" class="hud-value">0</span>
+        <span class="hud-label">Goal</span>
+        <span id="hud-transfers" class="hud-value">0/10</span>
+      </div>
+      <div class="hud-chip">
+        <span class="hud-label">Time</span>
+        <span id="hud-timer" class="hud-value">60s</span>
       </div>
       <div class="hud-chip">
         <span class="hud-label">Collisions</span>
@@ -167,6 +171,26 @@
             Retry Forge
           </button>
           <button id="btn-fail-menu" class="forge-btn ghost" type="button">
+            Main Menu
+          </button>
+        </div>
+      </div>
+    </div>
+    <!-- Level 1 Win Overlay (WIN state) -->
+    <div id="win-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="win-title">
+      <div class="modal-plate compact">
+        <span class="rivet rivet-tl" aria-hidden="true"></span>
+        <span class="rivet rivet-tr" aria-hidden="true"></span>
+        <span class="rivet rivet-bl" aria-hidden="true"></span>
+        <span class="rivet rivet-br" aria-hidden="true"></span>
+
+        <h2 id="win-title">Level 1 Complete!</h2>
+        <p id="win-stats" class="pause-sub">Forge stabilized and cargo delivered safely.</p>
+        <div class="menu-actions">
+          <button id="btn-play-again" class="forge-btn primary" type="button">
+            Play Again
+          </button>
+          <button id="btn-win-menu" class="forge-btn ghost" type="button">
             Main Menu
           </button>
         </div>
