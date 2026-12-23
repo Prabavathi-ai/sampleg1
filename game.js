@@ -30,6 +30,32 @@
   const hudStateEl = document.getElementById('hud-state');
   const hudTempEl = document.getElementById('hud-temp');
   const hudPowerEl = document.getElementById('hud-power');
+  const hudBeltAEl = document.getElementById('hud-belt-a');
+  const hudBeltBEl = document.getElementById('hud-belt-b');
+
+  /**
+   * Configurable mathematical model linking rheostat resistance (Ω) to conveyor belt speed (px/s).
+   * Formula: speed = clamp((driveVoltage / (resistanceOhms + resistanceOffset)) * beltGain, minSpeed, maxSpeed)
+   * Higher resistance => lower speed; lower resistance => higher speed.
+   */
+  const CONVEYOR_SPEED_CONFIG = Object.freeze({
+    driveVoltage: 4800,
+    resistanceOffset: 18,
+    minSpeed: 22,
+    maxSpeed: 185,
+    maxDeltaPerSec: 220, // prevents unrealistic instant speed spikes
+    beltGains: Object.freeze({
+      A: 1.0,
+      B: 1.18,
+    }),
+  });
+
+  function calculateBeltSpeedFromResistance(resistanceOhms, beltKey = 'A') {
+    const safeR = Number.isFinite(resistanceOhms) ? Math.max(0, resistanceOhms) : 55;
+    const gain = CONVEYOR_SPEED_CONFIG.beltGains[beltKey] ?? 1.0;
+    const rawSpeed = (CONVEYOR_SPEED_CONFIG.driveVoltage / (safeR + CONVEYOR_SPEED_CONFIG.resistanceOffset)) * gain;
+    return clamp(rawSpeed, CONVEYOR_SPEED_CONFIG.minSpeed, CONVEYOR_SPEED_CONFIG.maxSpeed);
+  }
 
   /**
    * Reusable Two-Node Electrical Rheostat Mechanism
@@ -1106,11 +1132,27 @@
     rheostatUnit.update(dt, pausedScale);
     state.rheostat = rheostatUnit.value;
 
-    // Modulate each conveyor belt independently from its corresponding rheostat node
+    // Calculate independent target speed for each conveyor from its rheostat node resistance
+    const maxStep = CONVEYOR_SPEED_CONFIG.maxDeltaPerSec * dt;
     for (const belt of state.conveyorBelts) {
       const nodeKey = belt.id === 'belt-1' ? 'A' : 'B';
-      belt.speed = belt.baseSpeed * rheostatUnit.getSpeedFactor(nodeKey);
+      const nodeOhms = rheostatUnit.nodes[nodeKey].ohms;
+      const targetSpeed = calculateBeltSpeedFromResistance(nodeOhms, nodeKey);
+      const delta = clamp(targetSpeed - belt.speed, -maxStep, maxStep);
+      belt.speed = clamp(
+        belt.speed + delta,
+        CONVEYOR_SPEED_CONFIG.minSpeed,
+        CONVEYOR_SPEED_CONFIG.maxSpeed
+      );
+      if (nodeKey === 'A') {
+        state.conveyorSpeeds.belt1 = belt.speed;
+      } else {
+        state.conveyorSpeeds.belt2 = belt.speed;
+      }
     }
+
+    if (hudBeltAEl) hudBeltAEl.textContent = `${Math.round(state.conveyorSpeeds.belt1)} px/s`;
+    if (hudBeltBEl) hudBeltBEl.textContent = `${Math.round(state.conveyorSpeeds.belt2)} px/s`;
 
     // Furnace thermodynamics
     const equilibriumTemp = 220 + state.rheostat * 1230;
