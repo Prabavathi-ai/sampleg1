@@ -51,9 +51,15 @@
     heatStability: 0,
 
     // Animated machinery timers
-    beltOffset: 0,
     fanAngle: 0,
     bellowsPhase: 0,
+
+    // Level 1 independent conveyor belt speeds (px/sec, ready for rheostat integration)
+    conveyorSpeeds: {
+      belt1: 72,
+      belt2: 118,
+    },
+    conveyorBelts: [],
 
     // Pointer state
     pointer: {
@@ -92,7 +98,6 @@
     embers: [],
     sparks: [],
     smoke: [],
-    ingots: [],
   };
 
   /**
@@ -169,7 +174,244 @@
   }
 
   /**
-   * Seed ambient particle pools and conveyor ingots
+   * Create a single animated conveyor belt with independent speed and cargo objects
+   */
+  function createConveyorBelt(config) {
+    const belt = {
+      id: config.id,
+      label: config.label,
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 28,
+      baseSpeed: config.baseSpeed, // px/sec
+      speed: config.baseSpeed, // active speed (ready for rheostat modulation)
+      direction: config.direction, // 1 = right, -1 = left
+      offset: 0,
+      rollerAngle: 0,
+      cargo: config.cargo.map((item) => ({ ...item })),
+
+      /**
+       * Update belt slats, roller rotation, and moving metal cargo within screen/belt boundaries
+       */
+      update(dt, pausedScale = 1) {
+        const activeSpeed = Math.max(0, this.speed) * pausedScale;
+        const deltaX = activeSpeed * this.direction * dt;
+
+        this.offset = (this.offset + deltaX) % 36;
+        if (this.offset < 0) this.offset += 36;
+
+        const rollerR = Math.max(6, this.height * 0.5);
+        this.rollerAngle += deltaX / rollerR;
+
+        // Screen/belt safe boundaries so cargo never leaves the screen
+        const minX = 24;
+        const maxX = Math.max(minX + 40, this.width - 24);
+
+        for (const item of this.cargo) {
+          item.x += deltaX;
+
+          // Wrap smoothly inside belt boundaries
+          if (this.direction > 0 && item.x > maxX) {
+            item.x = minX;
+            item.heat = 0.55 + state.rheostat * 0.45;
+          } else if (this.direction < 0 && item.x < minX) {
+            item.x = maxX;
+            item.heat = 0.5 + state.rheostat * 0.42;
+          }
+
+          // Clamp strictly to ensure cargo never leaves the visible screen
+          item.x = clamp(item.x, minX, maxX);
+
+          // Cool slightly as cargo travels away from the furnace
+          const worldX = this.x + item.x;
+          const dist = Math.abs(worldX - state.layout.furnaceX) / Math.max(120, this.width);
+          const targetHeat = clamp(0.96 - dist * 0.72, 0.2, 0.98) * (0.48 + state.rheostat * 0.55);
+          item.heat += (targetHeat - item.heat) * Math.min(1, dt * 1.4);
+        }
+      },
+
+      /**
+       * Draw metallic conveyor platform, rotating rollers, animated belt slats, and cargo
+       */
+      draw() {
+        const { x, y, width, height } = this;
+        const rollerR = height * 0.5;
+
+        ctx.save();
+        // Cast shadow beneath belt
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ctx.fillRect(x + 8, y + height + 10, Math.max(0, width - 16), 8);
+
+        // Support legs to floor or lower deck
+        ctx.fillStyle = '#241e1a';
+        const legPositions = [x + 26, x + width * 0.5, x + width - 26];
+        for (const lx of legPositions) {
+          ctx.fillRect(lx - 5, y + height - 3, 10, 22);
+          ctx.strokeStyle = 'rgba(154, 107, 50, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(lx - 5, y + height - 3, 10, 22);
+        }
+
+        // Metallic frame body
+        ctx.fillStyle = '#1b1614';
+        ctx.beginPath();
+        ctx.roundRect(x, y, width, height, rollerR);
+        ctx.fill();
+        ctx.strokeStyle = '#8c612d';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Animated moving belt slats
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(x + 4, y + 3, width - 8, height - 6, Math.max(2, rollerR - 3));
+        ctx.clip();
+
+        ctx.fillStyle = '#332a25';
+        for (let sx = x - 36 + this.offset; sx < x + width + 36; sx += 36) {
+          ctx.fillRect(sx, y + 3, 18, height - 6);
+        }
+        ctx.restore();
+
+        // Rotating metallic end rollers
+        for (const rx of [x + rollerR, x + width - rollerR]) {
+          ctx.save();
+          ctx.translate(rx, y + rollerR);
+          ctx.fillStyle = '#6b5136';
+          ctx.beginPath();
+          ctx.arc(0, 0, rollerR - 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.rotate(this.rollerAngle);
+          ctx.strokeStyle = '#d7a65c';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(-(rollerR - 6), 0);
+          ctx.lineTo(rollerR - 6, 0);
+          ctx.stroke();
+          ctx.restore();
+          drawRivet(rx, y + rollerR, 2.5);
+        }
+
+        // Draw moving metal cargo objects
+        for (const item of this.cargo) {
+          const ix = x + item.x;
+          if (ix < 8 || ix > state.width - 8) continue;
+
+          const iw = item.w || 38;
+          const ih = item.h || 14;
+          const iy = y - ih + 3;
+
+          // Heat glow around hot metal cargo
+          const glowAlpha = clamp(item.heat * 0.52, 0, 0.52);
+          const glow = ctx.createRadialGradient(ix, iy + ih / 2, 3, ix, iy + ih / 2, 30);
+          glow.addColorStop(0, `rgba(255, 132, 34, ${glowAlpha})`);
+          glow.addColorStop(1, 'rgba(255, 132, 34, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(ix - 32, iy - 18, 64, 52);
+
+          const r = Math.floor(78 + item.heat * 176);
+          const g = Math.floor(46 + item.heat * 124);
+          const b = Math.floor(32 + item.heat * 26);
+          ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+
+          if (item.type === 'plate') {
+            ctx.fillRect(ix - iw * 0.5, iy + 2, iw, ih - 2);
+            ctx.strokeStyle = 'rgba(255, 224, 150, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(ix - iw * 0.5, iy + 2, iw, ih - 2);
+          } else if (item.type === 'billet') {
+            ctx.beginPath();
+            ctx.roundRect(ix - iw * 0.42, iy, iw * 0.84, ih, 4);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 224, 150, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          } else {
+            // Trapezoidal forged ingot
+            ctx.beginPath();
+            ctx.moveTo(ix - iw * 0.5, iy + ih);
+            ctx.lineTo(ix - iw * 0.36, iy);
+            ctx.lineTo(ix + iw * 0.36, iy);
+            ctx.lineTo(ix + iw * 0.5, iy + ih);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(255, 224, 150, 0.38)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+
+        // Small belt speed tag
+        ctx.fillStyle = 'rgba(215, 166, 92, 0.78)';
+        ctx.font = '700 10px Rajdhani, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `${this.label}  ${Math.round(this.speed)} px/s`,
+          x + 14,
+          y + height + 13
+        );
+
+        ctx.restore();
+      },
+    };
+
+    return belt;
+  }
+
+  /**
+   * Initialize the two Level 1 conveyor belts with independent speeds
+   */
+  function initConveyorBelts() {
+    state.conveyorBelts = [
+      createConveyorBelt({
+        id: 'belt-1',
+        label: 'BELT A (FEED)',
+        baseSpeed: state.conveyorSpeeds.belt1,
+        direction: 1,
+        cargo: [
+          { type: 'ingot', x: 60, w: 38, h: 14, heat: 0.92 },
+          { type: 'billet', x: 210, w: 32, h: 13, heat: 0.68 },
+          { type: 'plate', x: 360, w: 42, h: 12, heat: 0.44 },
+        ],
+      }),
+      createConveyorBelt({
+        id: 'belt-2',
+        label: 'BELT B (OUTPUT)',
+        baseSpeed: state.conveyorSpeeds.belt2,
+        direction: -1,
+        cargo: [
+          { type: 'plate', x: 95, w: 40, h: 12, heat: 0.38 },
+          { type: 'ingot', x: 270, w: 38, h: 14, heat: 0.74 },
+          { type: 'billet', x: 430, w: 34, h: 13, heat: 0.88 },
+        ],
+      }),
+    ];
+  }
+
+  /**
+   * Position the two conveyor belts responsively within the room and viewport bounds
+   */
+  function layoutConveyorBelts() {
+    if (state.conveyorBelts.length < 2) return;
+    const { conveyorX, conveyorY, conveyorW, conveyorH } = state.layout;
+    const beltGap = conveyorH + 40;
+
+    const belt1 = state.conveyorBelts[0];
+    belt1.x = conveyorX;
+    belt1.y = conveyorY;
+    belt1.width = conveyorW;
+    belt1.height = conveyorH;
+
+    const belt2 = state.conveyorBelts[1];
+    belt2.x = conveyorX + 20;
+    belt2.y = Math.min(state.height - conveyorH - 28, conveyorY + beltGap);
+    belt2.width = Math.max(200, conveyorW - 20);
+    belt2.height = conveyorH;
+  }
+
+  /**
+   * Seed ambient particle pools and Level 1 conveyor belts
    */
   function initParticles() {
     state.embers = [];
@@ -183,11 +425,8 @@
       state.smoke.push(createSmokePuff(true));
     }
 
-    state.ingots = [
-      { progress: 0.14, heat: 0.95 },
-      { progress: 0.48, heat: 0.62 },
-      { progress: 0.82, heat: 0.34 },
-    ];
+    initConveyorBelts();
+    layoutConveyorBelts();
   }
 
   /**
@@ -258,6 +497,8 @@
       state.layout.ventY = Math.max(82, h * 0.17);
       state.layout.ventR = clamp(minDim * 0.06, 28, 44);
     }
+
+    layoutConveyorBelts();
   }
 
   /**
@@ -349,23 +590,16 @@
     const pausedScale = state.mode === GameState.PAUSED ? 0.1 : 1;
     const heatBoost = 0.65 + state.rheostat * 1.15;
 
-    // Animated machinery (fan, bellows, conveyor belt)
+    // Animated machinery (fan, bellows)
     state.fanAngle += dt * (1.2 + state.rheostat * 4.8) * pausedScale;
     state.bellowsPhase += dt * (1.6 + state.rheostat * 4.2) * pausedScale;
-    state.beltOffset = (state.beltOffset + dt * (28 + state.rheostat * 54) * pausedScale) % 36;
 
-    // Move heated ingots across conveyor belt
-    for (const ingot of state.ingots) {
-      ingot.progress += dt * (0.045 + state.rheostat * 0.055) * pausedScale;
-      if (ingot.progress > 1.08) {
-        ingot.progress = -0.08;
-        ingot.heat = 0.55 + state.rheostat * 0.45;
-      } else {
-        // Cool slightly as ingots travel away from the furnace
-        const distFromFurnace = Math.abs(ingot.progress - 0.38);
-        const targetHeat = clamp(0.95 - distFromFurnace * 0.9, 0.18, 0.98) * (0.5 + state.rheostat * 0.55);
-        ingot.heat += (targetHeat - ingot.heat) * Math.min(1, dt * 1.4);
-      }
+    // Update both Level 1 conveyor belts with independent speed variables
+    for (const belt of state.conveyorBelts) {
+      belt.speed = belt.id === 'belt-1'
+        ? state.conveyorSpeeds.belt1
+        : state.conveyorSpeeds.belt2;
+      belt.update(dt, pausedScale);
     }
 
     // Update ambient embers
@@ -938,90 +1172,12 @@
   }
 
   /**
-   * Draw the conveyor belt working area with moving slats and glowing ingots
+   * Draw both Level 1 animated conveyor belts
    */
   function drawConveyorBelt() {
-    const { conveyorX, conveyorY, conveyorW, conveyorH } = state.layout;
-    const rollerR = conveyorH * 0.5;
-
-    ctx.save();
-    // Cast shadow beneath conveyor
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    ctx.fillRect(conveyorX + 8, conveyorY + conveyorH + 14, conveyorW - 16, 10);
-
-    // Support legs
-    ctx.fillStyle = '#241e1a';
-    const legPositions = [conveyorX + 26, conveyorX + conveyorW * 0.5, conveyorX + conveyorW - 26];
-    for (const lx of legPositions) {
-      ctx.fillRect(lx - 6, conveyorY + conveyorH - 4, 12, 26);
-      ctx.strokeStyle = 'rgba(154, 107, 50, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(lx - 6, conveyorY + conveyorH - 4, 12, 26);
+    for (const belt of state.conveyorBelts) {
+      belt.draw();
     }
-
-    // Conveyor frame body
-    ctx.fillStyle = '#1b1614';
-    ctx.beginPath();
-    ctx.roundRect(conveyorX, conveyorY, conveyorW, conveyorH, rollerR);
-    ctx.fill();
-    ctx.strokeStyle = '#7c5325';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Animated belt slats
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(conveyorX + 4, conveyorY + 3, conveyorW - 8, conveyorH - 6, rollerR - 3);
-    ctx.clip();
-
-    ctx.fillStyle = '#2d2622';
-    for (let x = conveyorX - 36 + state.beltOffset; x < conveyorX + conveyorW + 36; x += 36) {
-      ctx.fillRect(x, conveyorY + 3, 18, conveyorH - 6);
-    }
-    ctx.restore();
-
-    // End rollers
-    for (const rx of [conveyorX + rollerR, conveyorX + conveyorW - rollerR]) {
-      ctx.fillStyle = '#5c4630';
-      ctx.beginPath();
-      ctx.arc(rx, conveyorY + rollerR, rollerR - 4, 0, Math.PI * 2);
-      ctx.fill();
-      drawRivet(rx, conveyorY + rollerR, 3);
-    }
-
-    // Heated metal ingots sliding along top of belt
-    for (const ingot of state.ingots) {
-      const ix = conveyorX + ingot.progress * conveyorW;
-      if (ix < conveyorX - 30 || ix > conveyorX + conveyorW + 30) continue;
-
-      const iw = 38;
-      const ih = 14;
-      const iy = conveyorY - ih + 3;
-
-      const glowAlpha = clamp(ingot.heat * 0.55, 0, 0.55);
-      const glow = ctx.createRadialGradient(ix, iy + ih / 2, 4, ix, iy + ih / 2, 34);
-      glow.addColorStop(0, `rgba(255, 130, 32, ${glowAlpha})`);
-      glow.addColorStop(1, 'rgba(255, 130, 32, 0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(ix - 36, iy - 22, 72, 58);
-
-      const r = Math.floor(75 + ingot.heat * 180);
-      const g = Math.floor(42 + ingot.heat * 128);
-      const b = Math.floor(28 + ingot.heat * 26);
-      ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-      ctx.beginPath();
-      ctx.moveTo(ix - iw * 0.5, iy + ih);
-      ctx.lineTo(ix - iw * 0.36, iy);
-      ctx.lineTo(ix + iw * 0.36, iy);
-      ctx.lineTo(ix + iw * 0.5, iy + ih);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 224, 150, 0.35)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    ctx.restore();
   }
 
   /**
