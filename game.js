@@ -669,24 +669,90 @@
         const minX = 24;
         const maxX = Math.max(minX + 40, this.width - 24);
 
-        for (const item of this.cargo) {
-          item.x += deltaX;
+        // Time-based cargo spawning with multiple patterns (single, pair, staggered)
+        this.spawnTimer = (this.spawnTimer ?? 0) + dt * pausedScale;
+        const spawnInterval = Math.max(1.35, 3.1 - activeSpeed / 120);
+        if (this.spawnTimer >= spawnInterval && this.cargo.length < 7) {
+          this.spawnTimer = 0;
+          const patterns = ['single', 'pair', 'staggered'];
+          const pattern = patterns[this.patternIndex % patterns.length];
+          this.patternIndex = ((this.patternIndex ?? 0) + 1) % patterns.length;
 
-          // Wrap smoothly inside belt boundaries
-          if (this.direction > 0 && item.x > maxX) {
-            item.x = minX;
-            item.heat = 0.55 + state.rheostat * 0.45;
-          } else if (this.direction < 0 && item.x < minX) {
-            item.x = maxX;
-            item.heat = 0.5 + state.rheostat * 0.42;
+          const catalog = [
+            { type: 'ingot', w: 38, h: 14 },
+            { type: 'billet', w: 32, h: 13 },
+            { type: 'plate', w: 44, h: 12 },
+            { type: 'gear', w: 28, h: 20 },
+            { type: 'crate', w: 34, h: 22 },
+          ];
+
+          const spawnOne = (offsetX = 0) => {
+            const spec = catalog[Math.floor(Math.random() * catalog.length)];
+            const startX = this.direction > 0 ? minX + offsetX : maxX - offsetX;
+            this.cargo.push({
+              id: `${this.id}-${Math.floor(state.time * 1000)}-${Math.floor(Math.random() * 999)}`,
+              beltId: this.id,
+              type: spec.type,
+              x: clamp(startX, minX, maxX),
+              y: this.y - spec.h + 3,
+              vx: activeSpeed * this.direction,
+              vy: 0,
+              w: spec.w,
+              h: spec.h,
+              heat: 0.65 + state.rheostat * 0.35,
+              getBounds() {
+                return {
+                  left: this.worldX - this.w * 0.5,
+                  right: this.worldX + this.w * 0.5,
+                  top: this.y,
+                  bottom: this.y + this.h,
+                };
+              },
+            });
+          };
+
+          if (pattern === 'single') {
+            spawnOne(0);
+          } else if (pattern === 'pair') {
+            spawnOne(0);
+            if (this.cargo.length < 7) spawnOne(54);
+          } else {
+            spawnOne(12);
+          }
+        }
+
+        // Move each cargo object independently using conveyor speed
+        for (let i = this.cargo.length - 1; i >= 0; i--) {
+          const item = this.cargo[i];
+          item.vx = activeSpeed * this.direction;
+          item.x += item.vx * dt;
+          item.y = this.y - item.h + 3;
+          item.worldX = this.x + item.x;
+
+          // Endpoint visual effect when cargo reaches belt end
+          const reachedEnd =
+            (this.direction > 0 && item.x >= maxX) ||
+            (this.direction < 0 && item.x <= minX);
+
+          if (reachedEnd) {
+            const endX = this.direction > 0 ? this.x + maxX : this.x + minX;
+            for (let s = 0; s < 6; s++) {
+              state.sparks.push({
+                x: endX,
+                y: this.y + 4,
+                vx: (Math.random() - 0.5) * 140 + this.direction * 40,
+                vy: -(50 + Math.random() * 110),
+                life: 0,
+                maxLife: 0.38 + Math.random() * 0.35,
+                size: 1.6 + Math.random() * 1.4,
+              });
+            }
+            this.cargo.splice(i, 1);
+            continue;
           }
 
-          // Clamp strictly to ensure cargo never leaves the visible screen
-          item.x = clamp(item.x, minX, maxX);
-
           // Cool slightly as cargo travels away from the furnace
-          const worldX = this.x + item.x;
-          const dist = Math.abs(worldX - state.layout.furnaceX) / Math.max(120, this.width);
+          const dist = Math.abs(item.worldX - state.layout.furnaceX) / Math.max(120, this.width);
           const targetHeat = clamp(0.96 - dist * 0.72, 0.2, 0.98) * (0.48 + state.rheostat * 0.55);
           item.heat += (targetHeat - item.heat) * Math.min(1, dt * 1.4);
         }
