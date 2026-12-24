@@ -1338,11 +1338,6 @@
     state.sparks = [];
     initConveyorBelts();
     layoutConveyorBelts();
-    if (nextState === GameState.WIN) playVictoryFanfare();
-    if (nextState === GameState.GAMEOVER) {
-      playFailureTone();
-      triggerScreenShake(12);
-    }
     syncUI();
   }
 
@@ -1451,11 +1446,6 @@
    */
   function setHowToOpen(open) {
     state.howToOpen = open;
-    if (nextState === GameState.WIN) playVictoryFanfare();
-    if (nextState === GameState.GAMEOVER) {
-      playFailureTone();
-      triggerScreenShake(12);
-    }
     syncUI();
   }
 
@@ -3312,11 +3302,6 @@
     resizeCanvas();
     initParticles();
     bindEvents();
-    if (nextState === GameState.WIN) playVictoryFanfare();
-    if (nextState === GameState.GAMEOVER) {
-      playFailureTone();
-      triggerScreenShake(12);
-    }
     syncUI();
     state.rafId = window.requestAnimationFrame(gameLoop);
   }
