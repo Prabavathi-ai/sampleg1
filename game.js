@@ -2227,6 +2227,189 @@
   }
 
   /**
+   * Rotating Metallic Mirror Panel Mechanism
+   * Multiple mirror panels rotate exactly 45 degrees each time the switch is toggled,
+   * with smooth animation, metallic reflections, glowing highlights, and updated
+   * rotated collision boundaries.
+   */
+  const mirrorSystem = {
+    switchOn: false,
+    stepDeg: 45,
+    targetAngleDeg: 0,
+    currentAngleDeg: 0,
+    flash: 0,
+    switchRect: { x: 0, y: 0, w: 128, h: 36 },
+    panels: [
+      { id: 'M1', x: 0, y: 0, length: 76, thickness: 12, angleOffsetDeg: 0 },
+      { id: 'M2', x: 0, y: 0, length: 76, thickness: 12, angleOffsetDeg: 0 },
+      { id: 'M3', x: 0, y: 0, length: 76, thickness: 12, angleOffsetDeg: 0 },
+    ],
+
+    /**
+     * Toggle switch and rotate all mirror panels by exactly +45 degrees
+     */
+    toggle() {
+      this.switchOn = !this.switchOn;
+      this.targetAngleDeg = (this.targetAngleDeg + this.stepDeg) % 360;
+      this.flash = 1;
+    },
+
+    reset() {
+      this.switchOn = false;
+      this.targetAngleDeg = 0;
+      this.currentAngleDeg = 0;
+      this.flash = 0;
+    },
+
+    layout(width, height, layout) {
+      const topY = Math.max(115, layout.furnaceY - layout.furnaceR * 0.92);
+      const startX = Math.min(width - 170, layout.furnaceX + layout.furnaceR + 82);
+      const gap = Math.min(115, Math.max(78, (width - startX - 60) / 3));
+
+      this.panels.forEach((p, idx) => {
+        p.x = Math.min(width - 56, startX + idx * gap);
+        p.y = topY + (idx % 2 === 1 ? 38 : 0);
+        p.length = clamp(width * 0.06, 56, 78);
+      });
+
+      this.switchRect = {
+        x: Math.max(20, Math.min(width - 156, layout.dialX - 64)),
+        y: Math.max(82, layout.dialY - 160),
+        w: 128,
+        h: 36,
+      };
+    },
+
+    hitTestSwitch(px, py) {
+      const r = this.switchRect;
+      return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+    },
+
+    /**
+     * Return rotated corner points & AABB collision bounds for a mirror panel
+     */
+    getPanelCollisionBounds(panel) {
+      const rad = ((this.currentAngleDeg + panel.angleOffsetDeg) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const hw = panel.length * 0.5;
+      const hh = panel.thickness * 0.5;
+
+      const corners = [
+        { x: panel.x + (-hw * cos - -hh * sin), y: panel.y + (-hw * sin + -hh * cos) },
+        { x: panel.x + (hw * cos - -hh * sin), y: panel.y + (hw * sin + -hh * cos) },
+        { x: panel.x + (hw * cos - hh * sin), y: panel.y + (hw * sin + hh * cos) },
+        { x: panel.x + (-hw * cos - hh * sin), y: panel.y + (-hw * sin + hh * cos) },
+      ];
+
+      let left = Infinity;
+      let right = -Infinity;
+      let top = Infinity;
+      let bottom = -Infinity;
+      for (const c of corners) {
+        if (c.x < left) left = c.x;
+        if (c.x > right) right = c.x;
+        if (c.y < top) top = c.y;
+        if (c.y > bottom) bottom = c.y;
+      }
+
+      return { left, right, top, bottom, corners, angleDeg: Math.round(this.currentAngleDeg) };
+    },
+
+    update(dt) {
+      // Shortest-path smooth angular interpolation (handles 315 -> 0 wrap cleanly)
+      let diff = ((this.targetAngleDeg - this.currentAngleDeg + 540) % 360) - 180;
+      const step = Math.min(1, dt * 10);
+      this.currentAngleDeg = (this.currentAngleDeg + diff * step + 360) % 360;
+      if (Math.abs(diff) < 0.08) {
+        this.currentAngleDeg = this.targetAngleDeg;
+      }
+      this.flash = Math.max(0, this.flash - dt * 2.5);
+    },
+
+    draw() {
+      const displayAngle = Math.round(this.targetAngleDeg) % 360;
+
+      // Draw each metallic mirror panel
+      for (const panel of this.panels) {
+        const rad = ((this.currentAngleDeg + panel.angleOffsetDeg) * Math.PI) / 180;
+        const hw = panel.length * 0.5;
+        const hh = panel.thickness * 0.5;
+
+        ctx.save();
+        ctx.translate(panel.x, panel.y);
+        ctx.rotate(rad);
+
+        // Glowing reflection aura
+        const glowAlpha = 0.2 + this.flash * 0.35;
+        ctx.fillStyle = `rgba(255, 224, 140, ${glowAlpha})`;
+        ctx.fillRect(-hw - 4, -hh - 5, panel.length + 8, panel.thickness + 10);
+
+        // Metallic frame backing
+        const frameGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        frameGrad.addColorStop(0, '#4f3a24');
+        frameGrad.addColorStop(0.5, '#9a6b32');
+        frameGrad.addColorStop(1, '#3b240f');
+        ctx.fillStyle = frameGrad;
+        ctx.fillRect(-hw, -hh, panel.length, panel.thickness);
+
+        // Reflective polished mirror surface strip
+        const mirrorGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        mirrorGrad.addColorStop(0, '#b8d8e8');
+        mirrorGrad.addColorStop(0.35, '#ffffff');
+        mirrorGrad.addColorStop(0.65, '#8bb6cc');
+        mirrorGrad.addColorStop(1, '#f4e6d2');
+        ctx.fillStyle = mirrorGrad;
+        ctx.fillRect(-hw + 3, -hh + 2, panel.length - 6, hh);
+
+        // Center pivot rivet
+        ctx.strokeStyle = '#2b1a0c';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-hw, -hh, panel.length, panel.thickness);
+        drawRivet(0, 0, 3.2);
+        ctx.restore();
+
+        // Update & draw subtle collision boundary outline when flashing/rotating
+        if (this.flash > 0.05) {
+          const bounds = this.getPanelCollisionBounds(panel);
+          ctx.strokeStyle = `rgba(111, 227, 118, ${this.flash * 0.45})`;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+        }
+
+        // Angle readout under each panel
+        ctx.fillStyle = '#d7a65c';
+        ctx.font = '700 10px Rajdhani, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${panel.id}: ${Math.round(this.currentAngleDeg) % 360}°`, panel.x, panel.y + hw + 10);
+      }
+
+      // Draw interactive Mirror Switch
+      const r = this.switchRect;
+      ctx.save();
+      ctx.fillStyle = this.switchOn ? '#3f2c16' : '#231b16';
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 6);
+      ctx.fill();
+      ctx.strokeStyle = this.flash > 0.1 ? '#ffd98a' : '#9a6b32';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Indicator LED
+      ctx.fillStyle = this.switchOn ? '#6fe376' : '#ff9429';
+      ctx.beginPath();
+      ctx.arc(r.x + 16, r.y + r.h * 0.5, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#f4e6d2';
+      ctx.font = '700 11px Rajdhani, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`MIRROR ${displayAngle}° [M]`, r.x + 28, r.y + r.h * 0.5 + 4);
+      ctx.restore();
+    },
+  };
+
+  /**
    * Render full blacksmith bellows room environment
    */
   function render() {
@@ -2236,6 +2419,8 @@
     drawBellows();
     drawFurnace();
     drawConveyorBelt();
+    mirrorSystem.layout(state.width, state.height, state.layout);
+    mirrorSystem.draw();
 
     if (state.mode === GameState.PLAYING || state.mode === GameState.PAUSED) {
       drawRheostatStation();
@@ -2258,6 +2443,7 @@
     state.lastFrameTime = timestamp;
 
     update(dt);
+    mirrorSystem.update(dt);
     render();
 
     state.rafId = window.requestAnimationFrame(gameLoop);
@@ -2281,6 +2467,11 @@
         return;
       }
 
+      if (mirrorSystem.hitTestSwitch(e.clientX, e.clientY)) {
+        mirrorSystem.toggle();
+        return;
+      }
+
       const hitNode = rheostatUnit.hitTestNodeSlider(e.clientX, e.clientY);
       if (hitNode) {
         rheostatUnit.activeNode = hitNode;
@@ -2299,7 +2490,7 @@
         if (rheostatUnit.dragging && rheostatUnit.draggingNode) {
           rheostatUnit.setValueFromPointer(e.clientX, rheostatUnit.draggingNode);
           canvas.style.cursor = 'grabbing';
-        } else if (rheostatUnit.hitTestReset(e.clientX, e.clientY)) {
+        } else if (rheostatUnit.hitTestReset(e.clientX, e.clientY) || mirrorSystem.hitTestSwitch(e.clientX, e.clientY)) {
           canvas.style.cursor = 'pointer';
         } else {
           canvas.style.cursor = rheostatUnit.hitTestNodeSlider(e.clientX, e.clientY) ? 'grab' : 'default';
@@ -2337,6 +2528,11 @@
 
       if (e.code === 'KeyR' && state.mode === GameState.PLAYING) {
         rheostatUnit.reset();
+        return;
+      }
+
+      if (e.code === 'KeyM' && state.mode === GameState.PLAYING) {
+        mirrorSystem.toggle();
         return;
       }
 
