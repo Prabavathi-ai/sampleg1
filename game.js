@@ -35,6 +35,7 @@
   const btnRetry = document.getElementById('btn-retry');
   const btnFailMenu = document.getElementById('btn-fail-menu');
   const btnPlayAgain = document.getElementById('btn-play-again');
+  const btnNextLevel = document.getElementById('btn-next-level');
   const btnWinMenu = document.getElementById('btn-win-menu');
 
   const hudStateEl = document.getElementById('hud-state');
@@ -2870,9 +2871,15 @@
     mirrorSystem.draw();
 
     if (state.mode === GameState.PLAYING || state.mode === GameState.PAUSED) {
-      drawRheostatStation();
+      if (state.level === 2) {
+        level2Rheostat.setBounds(state.layout.dialX, state.layout.dialY, 310, 246);
+        level2Rheostat.draw(ctx);
+      } else {
+        drawRheostatStation();
+      }
     }
 
+    charcoalDraftSystem.draw(ctx);
     drawEmbers();
     drawSparks();
     drawLightingOverlay();
@@ -2891,6 +2898,10 @@
 
     update(dt);
     mirrorSystem.update(dt);
+    if (state.level === 2) {
+      level2Rheostat.update(dt, state.mode === GameState.PAUSED ? 0.1 : 1);
+      charcoalDraftSystem.update(dt, state.conveyorBelts);
+    }
     render();
 
     state.rafId = window.requestAnimationFrame(gameLoop);
@@ -3071,6 +3082,12 @@
       });
     }
 
+    if (btnNextLevel) {
+      btnNextLevel.addEventListener('click', () => {
+        startLevel(2);
+      });
+    }
+
     if (btnTutorial) {
       btnTutorial.addEventListener('click', () => openTutorial(0));
     }
@@ -3096,6 +3113,24 @@
         closeTutorial();
       });
     }
+  }
+
+  /**
+   * Switch between Level 1 (introductory 2-node room) and Level 2 (4-node + charcoal drafts)
+   */
+  function startLevel(lvl = 1) {
+    state.level = lvl === 2 ? 2 : 1;
+    state.levelGoalTransfers = state.level === 2 ? 18 : 10;
+    state.levelDuration = state.level === 2 ? 90 : 60;
+    state.levelTime = state.levelDuration;
+    state.maxCollisions = state.level === 2 ? 4 : 3;
+
+    charcoalDraftSystem.enabled = state.level === 2;
+    charcoalDraftSystem.reset();
+    level2Rheostat.resetAll();
+    mirrorSystem.reset();
+    resetForge();
+    setGameState(GameState.PLAYING);
   }
 
   /**
