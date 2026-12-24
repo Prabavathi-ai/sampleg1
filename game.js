@@ -3284,7 +3284,7 @@
   const LEVEL_CONFIGS = Object.freeze({
     1: {
       level: 1,
-      name: 'Bellows Room (Intro)',
+      name: 'THE FIRST FORGE',
       rheostatMode: 'dual',
       goalTransfers: 10,
       duration: 60,
