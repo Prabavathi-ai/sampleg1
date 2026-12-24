@@ -3052,6 +3052,17 @@
 
       if (state.mode !== GameState.PLAYING) return;
 
+      if (state.level === 2) {
+        const hitL2 = level2Rheostat.hitTestNode(e.clientX, e.clientY);
+        if (hitL2) {
+          level2Rheostat.activeKey = hitL2;
+          level2Rheostat.draggingKey = hitL2;
+          level2Rheostat.setFromPointer(e.clientX, hitL2);
+          canvas.setPointerCapture(e.pointerId);
+        }
+        return;
+      }
+
       if (rheostatUnit.hitTestReset(e.clientX, e.clientY)) {
         rheostatUnit.reset();
         return;
@@ -3077,7 +3088,10 @@
       state.pointer.y = e.clientY;
 
       if (state.mode === GameState.PLAYING) {
-        if (rheostatUnit.dragging && rheostatUnit.draggingNode) {
+        if (state.level === 2 && level2Rheostat.draggingKey) {
+          level2Rheostat.setFromPointer(e.clientX, level2Rheostat.draggingKey);
+          canvas.style.cursor = 'grabbing';
+        } else if (rheostatUnit.dragging && rheostatUnit.draggingNode) {
           rheostatUnit.setValueFromPointer(e.clientX, rheostatUnit.draggingNode);
           canvas.style.cursor = 'grabbing';
         } else if (rheostatUnit.hitTestReset(e.clientX, e.clientY) || mirrorSystem.hitTestSwitch(e.clientX, e.clientY)) {
@@ -3092,6 +3106,12 @@
 
     const releasePointer = (e) => {
       state.pointer.down = false;
+      if (level2Rheostat.draggingKey) {
+        level2Rheostat.draggingKey = null;
+        if (e.pointerId !== undefined && canvas.hasPointerCapture(e.pointerId)) {
+          canvas.releasePointerCapture(e.pointerId);
+        }
+      }
       if (rheostatUnit.dragging) {
         rheostatUnit.dragging = false;
         rheostatUnit.draggingNode = null;
@@ -3112,12 +3132,20 @@
       }
 
       if (e.code === 'Tab' && state.mode === GameState.PLAYING) {
-        rheostatUnit.toggleActiveNode();
+        if (state.level === 2) {
+          level2Rheostat.cycleNode(1);
+        } else {
+          rheostatUnit.toggleActiveNode();
+        }
         return;
       }
 
       if (e.code === 'KeyR' && state.mode === GameState.PLAYING) {
-        rheostatUnit.reset();
+        if (state.level === 2) {
+          level2Rheostat.resetAll();
+        } else {
+          rheostatUnit.reset();
+        }
         return;
       }
 
