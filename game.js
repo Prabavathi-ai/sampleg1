@@ -111,6 +111,17 @@
   const hudTransfersEl = document.getElementById('hud-transfers');
   const hudTimerEl = document.getElementById('hud-timer');
   const hudCollisionsEl = document.getElementById('hud-collisions');
+  const hudScoreEl = document.getElementById('hud-score');
+  const hudMirrorEl = document.getElementById('hud-mirror');
+  const hudHazardEl = document.getElementById('hud-hazard');
+
+  function getPerformanceRating(score, collisions, goal) {
+    const base = goal * 150;
+    if (collisions === 0 && score >= base) return 'S (Master Smith)';
+    if (collisions <= 1 && score >= base * 0.75) return 'A (Forgemaster)';
+    if (score >= base * 0.45) return 'B (Apprentice)';
+    return 'C (Novice)';
+  }
 
   // Lightweight Web Audio API feedback for collision warnings & metallic impacts
   let audioCtx = null;
@@ -698,6 +709,7 @@
     levelTime: 60,
 
     // Collision & transfer tracking
+    score: 0,
     transfers: 0,
     collisions: 0,
     maxCollisions: 3,
@@ -887,6 +899,7 @@
           if (reachedEnd) {
             if (state.mode === GameState.PLAYING) {
               state.transfers += 1;
+              state.score += 150;
             }
             const endX = this.direction > 0 ? this.x + maxX : this.x + minX;
             for (let s = 0; s < 6; s++) {
@@ -1207,6 +1220,12 @@
     if (hudTransfersEl) hudTransfersEl.textContent = `${state.transfers}/${state.levelGoalTransfers}`;
     if (hudTimerEl) hudTimerEl.textContent = `${Math.max(0, Math.ceil(state.levelTime))}s`;
     if (hudCollisionsEl) hudCollisionsEl.textContent = `${state.collisions}/${state.maxCollisions}`;
+    if (hudScoreEl) hudScoreEl.textContent = String(state.score);
+    if (hudMirrorEl) hudMirrorEl.textContent = `${Math.round(mirrorSystem.targetAngleDeg) % 360}°`;
+    if (hudHazardEl) {
+      const warn = charcoalDraftSystem.getHudWarning();
+      hudHazardEl.textContent = warn || (state.level === 2 ? 'SAFE' : 'OFF');
+    }
   }
 
   /**
@@ -1237,6 +1256,7 @@
     state.targetDriftTimer = 0;
     state.heatStability = 0;
     state.transfers = 0;
+    state.score = 0;
     state.collisions = 0;
     state.levelTime = state.levelDuration;
     state.collisionEvents = [];
@@ -1299,6 +1319,7 @@
               a.hitCooldown = 0.65;
               b.hitCooldown = 0.65;
               state.collisions += 1;
+              state.score = Math.max(0, state.score - 100);
               state.collisionFlash = 1;
               state.collisionEvents.push({
                 time: state.time,
@@ -1487,6 +1508,12 @@
 
     if (hudBeltAEl) hudBeltAEl.textContent = `${Math.round(state.conveyorSpeeds.belt1)} px/s`;
     if (hudBeltBEl) hudBeltBEl.textContent = `${Math.round(state.conveyorSpeeds.belt2)} px/s`;
+    if (hudScoreEl) hudScoreEl.textContent = String(state.score);
+    if (hudMirrorEl) hudMirrorEl.textContent = `${Math.round(mirrorSystem.targetAngleDeg) % 360}°`;
+    if (hudHazardEl) {
+      const warn = charcoalDraftSystem.getHudWarning();
+      hudHazardEl.textContent = warn || (state.level === 2 ? 'SAFE' : 'OFF');
+    }
     if (hudOhmsEl) hudOhmsEl.textContent = `${rheostatUnit.nodeAOhms}/${rheostatUnit.nodeBOhms} Ω`;
     if (hudProgressFillEl) {
       const pct = clamp((state.transfers / state.levelGoalTransfers) * 100, 0, 100);
@@ -1504,11 +1531,12 @@
       return;
     }
 
-    // Level 1 win condition
+    // Level 1/2 win condition
     if (state.transfers >= state.levelGoalTransfers) {
       const elapsed = Math.max(0, Math.round(state.levelDuration - state.levelTime));
+      const rating = getPerformanceRating(state.score, state.collisions, state.levelGoalTransfers);
       if (winStatsEl) {
-        winStatsEl.textContent = `Delivered ${state.transfers}/${state.levelGoalTransfers} cargo in ${elapsed}s  |  Collisions: ${state.collisions}`;
+        winStatsEl.textContent = `Score: ${state.score} · Rank: ${rating} · ${state.transfers}/${state.levelGoalTransfers} in ${elapsed}s`;
       }
       setGameState(GameState.WIN);
       return;
