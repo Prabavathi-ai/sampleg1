@@ -3278,21 +3278,113 @@
   }
 
   /**
-   * Switch between Level 1 (introductory 2-node room) and Level 2 (4-node + charcoal drafts)
+   * Five-Level Game Architecture & Configurations
+   * Shared reusable mechanics configured independently per level.
    */
-  function startLevel(lvl = 1) {
-    state.level = lvl === 2 ? 2 : 1;
-    state.levelGoalTransfers = state.level === 2 ? 18 : 10;
-    state.levelDuration = state.level === 2 ? 90 : 60;
-    state.levelTime = state.levelDuration;
-    state.maxCollisions = state.level === 2 ? 4 : 3;
+  const LEVEL_CONFIGS = Object.freeze({
+    1: {
+      level: 1,
+      name: 'Bellows Room (Intro)',
+      rheostatMode: 'dual',
+      goalTransfers: 10,
+      duration: 60,
+      maxCollisions: 3,
+      draftsEnabled: false,
+      draftDamagePerSec: 0,
+      speedGainScale: 1.0,
+    },
+    2: {
+      level: 2,
+      name: 'Multi-Node Forge',
+      rheostatMode: 'multi',
+      goalTransfers: 18,
+      duration: 90,
+      maxCollisions: 4,
+      draftsEnabled: true,
+      draftDamagePerSec: 12,
+      speedGainScale: 1.08,
+    },
+    3: {
+      level: 3,
+      name: 'Mirror Relay Foundry',
+      rheostatMode: 'multi',
+      goalTransfers: 22,
+      duration: 95,
+      maxCollisions: 4,
+      draftsEnabled: true,
+      draftDamagePerSec: 15,
+      speedGainScale: 1.16,
+    },
+    4: {
+      level: 4,
+      name: 'Overload Furnace Deck',
+      rheostatMode: 'multi',
+      goalTransfers: 26,
+      duration: 100,
+      maxCollisions: 3,
+      draftsEnabled: true,
+      draftDamagePerSec: 18,
+      speedGainScale: 1.24,
+    },
+    5: {
+      level: 5,
+      name: 'Grand Cinder-Hearth',
+      rheostatMode: 'multi',
+      goalTransfers: 32,
+      duration: 110,
+      maxCollisions: 3,
+      draftsEnabled: true,
+      draftDamagePerSec: 22,
+      speedGainScale: 1.32,
+    },
+  });
 
-    charcoalDraftSystem.enabled = state.level === 2;
+  function initLevel1() {
+    applyLevelConfig(LEVEL_CONFIGS[1]);
+  }
+  function initLevel2() {
+    applyLevelConfig(LEVEL_CONFIGS[2]);
+  }
+  function initLevel3() {
+    applyLevelConfig(LEVEL_CONFIGS[3]);
+  }
+  function initLevel4() {
+    applyLevelConfig(LEVEL_CONFIGS[4]);
+  }
+  function initLevel5() {
+    applyLevelConfig(LEVEL_CONFIGS[5]);
+  }
+
+  function applyLevelConfig(cfg) {
+    state.level = cfg.level;
+    state.levelGoalTransfers = cfg.goalTransfers;
+    state.levelDuration = cfg.duration;
+    state.levelTime = cfg.duration;
+    state.maxCollisions = cfg.maxCollisions;
+
+    charcoalDraftSystem.enabled = cfg.draftsEnabled;
+    charcoalDraftSystem.damagePerSec = cfg.draftDamagePerSec;
     charcoalDraftSystem.reset();
+
     level2Rheostat.resetAll();
     mirrorSystem.reset();
     resetForge();
     setGameState(GameState.PLAYING);
+  }
+
+  /**
+   * Level transition system supporting Levels 1 through 5
+   */
+  function startLevel(lvl = 1) {
+    const levelNum = clamp(Math.floor(Number(lvl) || 1), 1, 5);
+    const initializers = {
+      1: initLevel1,
+      2: initLevel2,
+      3: initLevel3,
+      4: initLevel4,
+      5: initLevel5,
+    };
+    initializers[levelNum]();
   }
 
   /**
