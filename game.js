@@ -2464,6 +2464,207 @@
   };
 
   /**
+   * Modular Multi-Node Rheostat System (Level 2)
+   * Supports 4+ independent resistance nodes connected via a copper electrical network,
+   * each mapped to its own designated conveyor belt speed calculation.
+   */
+  class MultiNodeRheostat {
+    constructor(options = {}) {
+      this.minOhms = Number.isFinite(options.minOhms) ? options.minOhms : 10;
+      this.maxOhms = Number.isFinite(options.maxOhms) ? options.maxOhms : 100;
+      const defs = options.nodes || [
+        { key: 'A', label: 'NODE A', belt: 'BELT A', initial: 0.32, gain: 1.0 },
+        { key: 'B', label: 'NODE B', belt: 'BELT B', initial: 0.56, gain: 1.15 },
+        { key: 'C', label: 'NODE C', belt: 'BELT C', initial: 0.44, gain: 0.95 },
+        { key: 'D', label: 'NODE D', belt: 'BELT D', initial: 0.72, gain: 1.25 },
+      ];
+
+      this.nodeKeys = defs.map((d) => d.key);
+      this.nodes = {};
+      for (const d of defs) {
+        const r = clamp(Number.isFinite(d.initial) ? d.initial : 0.5, 0, 1);
+        this.nodes[d.key] = {
+          key: d.key,
+          label: d.label,
+          belt: d.belt,
+          gain: d.gain ?? 1.0,
+          defaultRatio: r,
+          target: r,
+          current: r,
+          ohms: this.computeOhms(r),
+          flash: 0,
+        };
+      }
+
+      this.activeKey = this.nodeKeys[0];
+      this.draggingKey = null;
+      this.energyPhase = 0;
+      this.x = 0;
+      this.y = 0;
+      this.width = 310;
+      this.height = 250;
+      this.sliderX = 0;
+      this.sliderW = 240;
+      this.sliderH = 16;
+      this.rowGap = 46;
+      this.firstRowY = 0;
+    }
+
+    computeOhms(ratio) {
+      return this.minOhms + clamp(Number.isFinite(ratio) ? ratio : 0.5, 0, 1) * (this.maxOhms - this.minOhms);
+    }
+
+    getSpeedForNode(key, cfg = CONVEYOR_SPEED_CONFIG) {
+      const node = this.nodes[key];
+      if (!node) return cfg.minSpeed;
+      const raw = (cfg.driveVoltage / (node.ohms + cfg.resistanceOffset)) * node.gain;
+      return clamp(raw, cfg.minSpeed, cfg.maxSpeed);
+    }
+
+    selectNode(key) {
+      if (this.nodes[key]) this.activeKey = key;
+    }
+
+    cycleNode(dir = 1) {
+      const idx = this.nodeKeys.indexOf(this.activeKey);
+      const next = (idx + dir + this.nodeKeys.length) % this.nodeKeys.length;
+      this.activeKey = this.nodeKeys[next];
+    }
+
+    setNodeRatio(key, ratio) {
+      const node = this.nodes[key];
+      if (!node || !Number.isFinite(Number(ratio))) return;
+      const clamped = clamp(Number(ratio), 0, 1);
+      if (Math.abs(clamped - node.target) > 0.0005) {
+        node.target = clamped;
+        node.flash = 1;
+      }
+    }
+
+    adjustActive(delta) {
+      const node = this.nodes[this.activeKey];
+      if (!node) return;
+      this.setNodeRatio(this.activeKey, node.target + delta);
+    }
+
+    resetAll() {
+      for (const k of this.nodeKeys) {
+        const n = this.nodes[k];
+        this.setNodeRatio(k, n.defaultRatio);
+      }
+    }
+
+    setBounds(centerX, centerY, width = 310, height = 246) {
+      this.width = Math.max(250, width);
+      this.height = Math.max(220, height);
+      this.x = centerX - this.width * 0.5;
+      this.y = centerY - this.height * 0.5;
+      this.sliderW = this.width - 52;
+      this.sliderX = centerX - this.sliderW * 0.5;
+      this.firstRowY = this.y + 58;
+      this.rowGap = 44;
+    }
+
+    hitTestNode(px, py) {
+      if (px < this.sliderX - 16 || px > this.sliderX + this.sliderW + 16) return null;
+      for (let i = 0; i < this.nodeKeys.length; i++) {
+        const sy = this.firstRowY + i * this.rowGap;
+        if (py >= sy - 14 && py <= sy + this.sliderH + 10) {
+          return this.nodeKeys[i];
+        }
+      }
+      return null;
+    }
+
+    setFromPointer(px, key = this.draggingKey || this.activeKey) {
+      this.setNodeRatio(key, (px - this.sliderX) / this.sliderW);
+    }
+
+    update(dt, pausedScale = 1) {
+      const smooth = Math.min(1, dt * 12);
+      let avgPower = 0;
+      for (const k of this.nodeKeys) {
+        const n = this.nodes[k];
+        n.current += (n.target - n.current) * smooth;
+        n.ohms = this.computeOhms(n.current);
+        n.flash = Math.max(0, n.flash - dt * 2.6);
+        avgPower += 1 - n.current;
+      }
+      avgPower /= this.nodeKeys.length;
+      this.energyPhase = (this.energyPhase + dt * (0.8 + avgPower * 2.2) * pausedScale) % 1;
+    }
+
+    draw(ctxRef) {
+      const { x, y, width, height, sliderX, sliderW, sliderH, firstRowY, rowGap } = this;
+      const centerX = x + width * 0.5;
+
+      ctxRef.save();
+      ctxRef.fillStyle = 'rgba(20, 16, 14, 0.94)';
+      ctxRef.beginPath();
+      ctxRef.roundRect(x, y, width, height, 8);
+      ctxRef.fill();
+      ctxRef.strokeStyle = '#9a6b32';
+      ctxRef.lineWidth = 2;
+      ctxRef.stroke();
+
+      ctxRef.fillStyle = '#d7a65c';
+      ctxRef.font = '700 12px Rajdhani, sans-serif';
+      ctxRef.textAlign = 'center';
+      ctxRef.fillText('MULTI-NODE RHEOSTAT (LEVEL 2 · 4 NODES)', centerX, y + 22);
+
+      // Left & right copper network bus bars with active energy pulses
+      const busTop = firstRowY + sliderH * 0.5;
+      const busBot = firstRowY + (this.nodeKeys.length - 1) * rowGap + sliderH * 0.5;
+      for (const bx of [sliderX - 10, sliderX + sliderW + 10]) {
+        ctxRef.strokeStyle = '#c47435';
+        ctxRef.lineWidth = 3;
+        ctxRef.beginPath();
+        ctxRef.moveTo(bx, busTop);
+        ctxRef.lineTo(bx, busBot);
+        ctxRef.stroke();
+
+        const py = busTop + (busBot - busTop) * this.energyPhase;
+        ctxRef.fillStyle = '#ffe482';
+        ctxRef.beginPath();
+        ctxRef.arc(bx, py, 3, 0, Math.PI * 2);
+        ctxRef.fill();
+      }
+
+      this.nodeKeys.forEach((key, idx) => {
+        const n = this.nodes[key];
+        const sy = firstRowY + idx * rowGap;
+        const selected = this.activeKey === key;
+        const knobX = sliderX + n.current * sliderW;
+        const speed = Math.round(this.getSpeedForNode(key));
+
+        ctxRef.fillStyle = selected ? '#fff2c2' : '#d7a65c';
+        ctxRef.font = '700 11px Rajdhani, sans-serif';
+        ctxRef.textAlign = 'left';
+        ctxRef.fillText(`${selected ? '▸ ' : ''}${n.label} → ${n.belt}`, sliderX, sy - 6);
+
+        ctxRef.textAlign = 'right';
+        ctxRef.fillText(`${Math.round(n.ohms)} Ω · ${speed} px/s`, sliderX + sliderW, sy - 6);
+
+        ctxRef.fillStyle = '#2d231c';
+        ctxRef.fillRect(sliderX, sy, sliderW, sliderH);
+        ctxRef.fillStyle = selected ? '#ff9429' : '#b86b24';
+        ctxRef.fillRect(sliderX, sy, knobX - sliderX, sliderH);
+        ctxRef.strokeStyle = selected ? '#ffd98a' : '#6e5235';
+        ctxRef.lineWidth = selected ? 1.8 : 1;
+        ctxRef.strokeRect(sliderX, sy, sliderW, sliderH);
+
+        ctxRef.fillStyle = '#f3d28f';
+        ctxRef.fillRect(knobX - 5, sy - 3, 10, sliderH + 6);
+      });
+
+      ctxRef.restore();
+    }
+  }
+
+  // Reusable 4-node Level 2 rheostat instance (ready for Level 2 activation)
+  const level2Rheostat = new MultiNodeRheostat();
+
+  /**
    * Render full blacksmith bellows room environment
    */
   function render() {
