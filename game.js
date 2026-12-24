@@ -2665,6 +2665,198 @@
   const level2Rheostat = new MultiNodeRheostat();
 
   /**
+   * Dying Charcoal Draft Hazard System (Level 2)
+   * Manages shifting hot air draft zones with fair IDLE -> WARNING -> ACTIVE phases,
+   * animated charcoal smoke, heat distortion waves, glowing ash particles, and exposure damage.
+   */
+  const charcoalDraftSystem = {
+    enabled: false, // Disabled in Level 1; enabled in Level 2
+    phase: 'IDLE', // 'IDLE' | 'WARNING' | 'ACTIVE'
+    phaseTimer: 0,
+    durations: {
+      IDLE: 5.5,
+      WARNING: 2.6,
+      ACTIVE: 4.2,
+    },
+    machineryIntegrity: 100, // 0..100
+    damagePerSec: 12,
+    activeZones: [],
+    ashParticles: [],
+    wavePhase: 0,
+
+    reset() {
+      this.phase = 'IDLE';
+      this.phaseTimer = 0;
+      this.machineryIntegrity = 100;
+      this.activeZones = [];
+      this.ashParticles = [];
+      this.pickNewZones();
+    },
+
+    pickNewZones() {
+      const w = state.width || 1000;
+      const h = state.height || 640;
+      const zoneW = clamp(w * 0.14, 110, 175);
+      const zoneH = clamp(h * 0.34, 180, 260);
+      const minX = 60;
+      const maxX = Math.max(minX + 40, w - zoneW - 60);
+
+      const x1 = minX + Math.random() * (maxX - minX) * 0.45;
+      const x2 = Math.min(maxX, x1 + zoneW + 70 + Math.random() * (maxX - x1) * 0.4);
+      const topY = Math.max(80, state.layout.floorY - zoneH + 20);
+
+      this.activeZones = [
+        { id: 'draft-1', x: x1, y: topY, w: zoneW, h: zoneH },
+        { id: 'draft-2', x: x2, y: topY, w: zoneW, h: zoneH },
+      ];
+    },
+
+    isBeltExposed(belt) {
+      if (this.phase !== 'ACTIVE') return false;
+      for (const z of this.activeZones) {
+        const horizOverlap = belt.x < z.x + z.w && belt.x + belt.width > z.x;
+        const vertOverlap = belt.y < z.y + z.h && belt.y + belt.height > z.y;
+        if (horizOverlap && vertOverlap) return true;
+      }
+      return false;
+    },
+
+    getHudWarning() {
+      if (!this.enabled || this.phase === 'IDLE') return '';
+      if (this.phase === 'WARNING') {
+        const left = Math.max(0, this.durations.WARNING - this.phaseTimer).toFixed(1);
+        return `DRAFT IN ${left}s`;
+      }
+      return `ACTIVE DRAFT · ${Math.round(this.machineryIntegrity)}%`;
+    },
+
+    update(dt, belts = []) {
+      if (!this.enabled || state.mode !== GameState.PLAYING) return;
+
+      this.wavePhase += dt * 4.5;
+      this.phaseTimer += dt;
+
+      if (this.phase === 'IDLE' && this.phaseTimer >= this.durations.IDLE) {
+        this.phase = 'WARNING';
+        this.phaseTimer = 0;
+        this.pickNewZones();
+        playWarningTone();
+      } else if (this.phase === 'WARNING' && this.phaseTimer >= this.durations.WARNING) {
+        this.phase = 'ACTIVE';
+        this.phaseTimer = 0;
+      } else if (this.phase === 'ACTIVE' && this.phaseTimer >= this.durations.ACTIVE) {
+        this.phase = 'IDLE';
+        this.phaseTimer = 0;
+      }
+
+      // Emit glowing ash particles in active/warning draft zones
+      if (this.phase !== 'IDLE' && this.ashParticles.length < 36) {
+        const z = this.activeZones[Math.floor(Math.random() * this.activeZones.length)];
+        if (z) {
+          this.ashParticles.push({
+            x: z.x + Math.random() * z.w,
+            y: z.y + z.h,
+            vx: (Math.random() - 0.5) * 32,
+            vy: -(65 + Math.random() * 85),
+            life: 0,
+            maxLife: 1.1 + Math.random() * 0.9,
+            r: 1.6 + Math.random() * 2.2,
+          });
+        }
+      }
+
+      for (let i = this.ashParticles.length - 1; i >= 0; i--) {
+        const p = this.ashParticles[i];
+        p.life += dt;
+        p.x += (p.vx + Math.sin(this.wavePhase + i) * 14) * dt;
+        p.y += p.vy * dt;
+        if (p.life >= p.maxLife) this.ashParticles.splice(i, 1);
+      }
+
+      // Damage machinery integrity if exposed during ACTIVE phase
+      if (this.phase === 'ACTIVE') {
+        let exposed = false;
+        for (const belt of belts) {
+          if (this.isBeltExposed(belt)) {
+            exposed = true;
+            break;
+          }
+        }
+        if (exposed) {
+          this.machineryIntegrity = Math.max(0, this.machineryIntegrity - this.damagePerSec * dt);
+        }
+      }
+    },
+
+    draw(ctxRef) {
+      if (!this.enabled || this.phase === 'IDLE') return;
+
+      const isWarning = this.phase === 'WARNING';
+      const pulse = 0.55 + Math.sin(this.wavePhase * 2) * 0.35;
+
+      for (const z of this.activeZones) {
+        ctxRef.save();
+
+        // Background smoke / heat draft column
+        const grad = ctxRef.createLinearGradient(z.x, z.y + z.h, z.x, z.y);
+        if (isWarning) {
+          grad.addColorStop(0, `rgba(255, 174, 66, ${0.12 * pulse})`);
+          grad.addColorStop(1, 'rgba(255, 174, 66, 0.02)');
+        } else {
+          grad.addColorStop(0, 'rgba(220, 62, 20, 0.32)');
+          grad.addColorStop(0.55, 'rgba(72, 46, 38, 0.24)');
+          grad.addColorStop(1, 'rgba(28, 22, 20, 0.06)');
+        }
+        ctxRef.fillStyle = grad;
+        ctxRef.fillRect(z.x, z.y, z.w, z.h);
+
+        // Animated heat distortion waves
+        ctxRef.strokeStyle = isWarning
+          ? `rgba(255, 200, 96, ${0.4 * pulse})`
+          : 'rgba(255, 128, 48, 0.42)';
+        ctxRef.lineWidth = 1.6;
+        for (let i = 0; i < 3; i++) {
+          const baseX = z.x + (z.w / 4) * (i + 1);
+          ctxRef.beginPath();
+          for (let dy = 0; dy <= z.h; dy += 16) {
+            const wx = baseX + Math.sin(this.wavePhase + dy * 0.05 + i) * 7;
+            if (dy === 0) ctxRef.moveTo(wx, z.y + dy);
+            else ctxRef.lineTo(wx, z.y + dy);
+          }
+          ctxRef.stroke();
+        }
+
+        // Border & warning label
+        ctxRef.strokeStyle = isWarning ? '#ffae42' : '#ff5d38';
+        ctxRef.setLineDash(isWarning ? [6, 5] : []);
+        ctxRef.lineWidth = 2;
+        ctxRef.strokeRect(z.x, z.y, z.w, z.h);
+        ctxRef.setLineDash([]);
+
+        ctxRef.fillStyle = isWarning ? '#ffd98a' : '#ff9a7a';
+        ctxRef.font = '700 11px Rajdhani, sans-serif';
+        ctxRef.textAlign = 'center';
+        ctxRef.fillText(
+          isWarning ? '⚠ DRAFT INCOMING' : '🔥 HOT DRAFT ACTIVE',
+          z.x + z.w * 0.5,
+          z.y + 18
+        );
+
+        ctxRef.restore();
+      }
+
+      // Draw glowing ash particles
+      for (const p of this.ashParticles) {
+        const a = clamp(1 - p.life / p.maxLife, 0, 1);
+        ctxRef.fillStyle = `rgba(255, 160, 56, ${a * 0.8})`;
+        ctxRef.beginPath();
+        ctxRef.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctxRef.fill();
+      }
+    },
+  };
+
+  /**
    * Render full blacksmith bellows room environment
    */
   function render() {
