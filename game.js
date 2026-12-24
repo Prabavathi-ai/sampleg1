@@ -26,6 +26,7 @@
   const hudBar = document.getElementById('hud-bar');
 
   const btnPlay = document.getElementById('btn-play');
+  const btnPlayLevel2 = document.getElementById('btn-play-level2');
   const btnHowToPlay = document.getElementById('btn-how-to-play');
   const btnCloseHowTo = document.getElementById('btn-close-howto');
   const btnPause = document.getElementById('btn-pause');
@@ -2901,6 +2902,12 @@
     if (state.level === 2) {
       level2Rheostat.update(dt, state.mode === GameState.PAUSED ? 0.1 : 1);
       charcoalDraftSystem.update(dt, state.conveyorBelts);
+      if (state.mode === GameState.PLAYING && charcoalDraftSystem.machineryIntegrity <= 0) {
+        if (gameOverStatsEl) {
+          gameOverStatsEl.textContent = `Critical machinery failure! Drafts melted the forge.  |  Transfers: ${state.transfers}/${state.levelGoalTransfers}`;
+        }
+        setGameState(GameState.GAMEOVER);
+      }
     }
     render();
 
@@ -3025,9 +3032,14 @@
     });
 
     btnPlay.addEventListener('click', () => {
-      resetForge();
-      setGameState(GameState.PLAYING);
+      startLevel(1);
     });
+
+    if (btnPlayLevel2) {
+      btnPlayLevel2.addEventListener('click', () => {
+        startLevel(2);
+      });
+    }
 
     btnHowToPlay.addEventListener('click', () => {
       setHowToOpen(true);
