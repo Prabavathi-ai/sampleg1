@@ -2238,7 +2238,9 @@
     targetAngleDeg: 0,
     currentAngleDeg: 0,
     flash: 0,
-    switchRect: { x: 0, y: 0, w: 128, h: 36 },
+    toggleCooldown: 0,
+    energyPhase: 0,
+    switchRect: { x: 0, y: 0, w: 158, h: 38 },
     panels: [
       { id: 'M1', x: 0, y: 0, length: 76, thickness: 12, angleOffsetDeg: 0 },
       { id: 'M2', x: 0, y: 0, length: 76, thickness: 12, angleOffsetDeg: 0 },
@@ -2246,12 +2248,36 @@
     ],
 
     /**
-     * Toggle switch and rotate all mirror panels by exactly +45 degrees
+     * Spawn electrical sparks at the switch and along network terminals
+     */
+    spawnSwitchSparks() {
+      const cx = this.switchRect.x + this.switchRect.w * 0.5;
+      const cy = this.switchRect.y + this.switchRect.h * 0.5;
+      for (let i = 0; i < 12; i++) {
+        state.sparks.push({
+          x: cx + (Math.random() - 0.5) * 32,
+          y: cy + (Math.random() - 0.5) * 12,
+          vx: (Math.random() - 0.5) * 190,
+          vy: -(40 + Math.random() * 120),
+          life: 0,
+          maxLife: 0.35 + Math.random() * 0.3,
+          size: 1.8 + Math.random() * 1.4,
+        });
+      }
+    },
+
+    /**
+     * Toggle switch (debounced) and rotate all mirror panels by exactly +45 degrees
      */
     toggle() {
+      if (this.toggleCooldown > 0) return false;
+      this.toggleCooldown = 0.22; // prevent accidental duplicate toggles
       this.switchOn = !this.switchOn;
       this.targetAngleDeg = (this.targetAngleDeg + this.stepDeg) % 360;
       this.flash = 1;
+      rheostatUnit.changeFlash = 0.85;
+      this.spawnSwitchSparks();
+      return true;
     },
 
     reset() {
@@ -2317,6 +2343,8 @@
     },
 
     update(dt) {
+      this.toggleCooldown = Math.max(0, this.toggleCooldown - dt);
+      this.energyPhase = (this.energyPhase + dt * (this.switchOn ? 2.4 : 0.45)) % 1;
       // Shortest-path smooth angular interpolation (handles 315 -> 0 wrap cleanly)
       let diff = ((this.targetAngleDeg - this.currentAngleDeg + 540) % 360) - 180;
       const step = Math.min(1, dt * 10);
@@ -2327,8 +2355,35 @@
       this.flash = Math.max(0, this.flash - dt * 2.5);
     },
 
+    drawNetworkWire(x1, y1, x2, y2) {
+      ctx.strokeStyle = this.switchOn ? '#a9682e' : '#3a2b20';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      if (this.switchOn || this.flash > 0.05) {
+        const px = x1 + (x2 - x1) * this.energyPhase;
+        const py = y1 + (y2 - y1) * this.energyPhase;
+        ctx.fillStyle = `rgba(255, 228, 130, ${this.switchOn ? 0.9 : this.flash})`;
+        ctx.beginPath();
+        ctx.arc(px, py, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    },
+
     draw() {
       const displayAngle = Math.round(this.targetAngleDeg) % 360;
+      const r = this.switchRect;
+      const swCX = r.x + r.w * 0.5;
+      const swCY = r.y + r.h * 0.5;
+
+      // Electrical network conduits linking switch -> mirror panels & rheostat console
+      for (const panel of this.panels) {
+        this.drawNetworkWire(swCX, swCY, panel.x, panel.y);
+      }
+      this.drawNetworkWire(swCX, r.y + r.h, rheostatUnit.x + rheostatUnit.width * 0.5, rheostatUnit.y + 8);
 
       // Draw each metallic mirror panel
       for (const panel of this.panels) {
@@ -2384,14 +2439,13 @@
         ctx.fillText(`${panel.id}: ${Math.round(this.currentAngleDeg) % 360}°`, panel.x, panel.y + hw + 10);
       }
 
-      // Draw interactive Mirror Switch
-      const r = this.switchRect;
+      // Draw interactive Mirror Switch with ON/OFF status
       ctx.save();
       ctx.fillStyle = this.switchOn ? '#3f2c16' : '#231b16';
       ctx.beginPath();
       ctx.roundRect(r.x, r.y, r.w, r.h, 6);
       ctx.fill();
-      ctx.strokeStyle = this.flash > 0.1 ? '#ffd98a' : '#9a6b32';
+      ctx.strokeStyle = this.flash > 0.1 ? '#ffd98a' : (this.switchOn ? '#6fe376' : '#9a6b32');
       ctx.lineWidth = 2;
       ctx.stroke();
 
@@ -2404,7 +2458,7 @@
       ctx.fillStyle = '#f4e6d2';
       ctx.font = '700 11px Rajdhani, sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`MIRROR ${displayAngle}° [M]`, r.x + 28, r.y + r.h * 0.5 + 4);
+      ctx.fillText(`SW: ${this.switchOn ? 'ON' : 'OFF'} · ${displayAngle}° [M]`, r.x + 28, r.y + r.h * 0.5 + 4);
       ctx.restore();
     },
   };
@@ -2531,7 +2585,7 @@
         return;
       }
 
-      if (e.code === 'KeyM' && state.mode === GameState.PLAYING) {
+      if (e.code === 'KeyM' && !e.repeat && state.mode === GameState.PLAYING) {
         mirrorSystem.toggle();
         return;
       }
