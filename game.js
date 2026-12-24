@@ -3295,9 +3295,10 @@
     },
     2: {
       level: 2,
-      name: 'Multi-Node Forge',
+      name: 'MIRROR CHAMBER',
       rheostatMode: 'multi',
-      goalTransfers: 18,
+      conveyorCount: 3,
+      goalTransfers: 15,
       duration: 90,
       maxCollisions: 4,
       draftsEnabled: true,
