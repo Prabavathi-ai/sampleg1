@@ -49,6 +49,7 @@
   const tutorialTitleEl = document.getElementById('tutorial-title');
   const tutorialBodyEl = document.getElementById('tutorial-body');
   const tutorialDotsEl = document.getElementById('tutorial-dots');
+  const btnSound = document.getElementById('btn-sound');
   const btnTutorial = document.getElementById('btn-tutorial');
   const btnTutPrev = document.getElementById('btn-tut-prev');
   const btnTutNext = document.getElementById('btn-tut-next');
@@ -125,12 +126,79 @@
 
   // Lightweight Web Audio API feedback for collision warnings & metallic impacts
   let audioCtx = null;
+  let soundEnabled = true;
+  let screenShake = 0;
+
+  function triggerScreenShake(intensity = 8) {
+    screenShake = Math.max(screenShake, intensity);
+  }
+
   function getAudioCtx() {
+    if (!soundEnabled) return null;
     if (!audioCtx && (window.AudioContext || window.webkitAudioContext)) {
       const Ctor = window.AudioContext || window.webkitAudioContext;
       audioCtx = new Ctor();
     }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
     return audioCtx;
+  }
+
+  function playSwitchClick() {
+    try {
+      const ac = getAudioCtx();
+      if (!ac) return;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(340, ac.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(110, ac.currentTime + 0.055);
+      gain.gain.setValueAtTime(0.06, ac.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start();
+      osc.stop(ac.currentTime + 0.065);
+    } catch {}
+  }
+
+  function playVictoryFanfare() {
+    try {
+      const ac = getAudioCtx();
+      if (!ac) return;
+      [440, 554, 659].forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, ac.currentTime + i * 0.11);
+        gain.gain.setValueAtTime(0.08, ac.currentTime + i * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + i * 0.11 + 0.35);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(ac.currentTime + i * 0.11);
+        osc.stop(ac.currentTime + i * 0.11 + 0.36);
+      });
+    } catch {}
+  }
+
+  function playFailureTone() {
+    try {
+      const ac = getAudioCtx();
+      if (!ac) return;
+      [260, 185, 130].forEach((freq, i) => {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(freq, ac.currentTime + i * 0.13);
+        gain.gain.setValueAtTime(0.08, ac.currentTime + i * 0.13);
+        gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + i * 0.13 + 0.32);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(ac.currentTime + i * 0.13);
+        osc.stop(ac.currentTime + i * 0.13 + 0.34);
+      });
+    } catch {}
   }
 
   function playWarningTone() {
@@ -1242,6 +1310,11 @@
       state.howToOpen = false;
     }
 
+    if (nextState === GameState.WIN) playVictoryFanfare();
+    if (nextState === GameState.GAMEOVER) {
+      playFailureTone();
+      triggerScreenShake(12);
+    }
     syncUI();
   }
 
@@ -1265,6 +1338,11 @@
     state.sparks = [];
     initConveyorBelts();
     layoutConveyorBelts();
+    if (nextState === GameState.WIN) playVictoryFanfare();
+    if (nextState === GameState.GAMEOVER) {
+      playFailureTone();
+      triggerScreenShake(12);
+    }
     syncUI();
   }
 
@@ -1329,6 +1407,7 @@
               });
 
               playCollisionClang();
+              triggerScreenShake(9);
 
               // Collision spark burst
               const cx = (belt.x + a.x + belt.x + b.x) * 0.5;
@@ -1372,6 +1451,11 @@
    */
   function setHowToOpen(open) {
     state.howToOpen = open;
+    if (nextState === GameState.WIN) playVictoryFanfare();
+    if (nextState === GameState.GAMEOVER) {
+      playFailureTone();
+      triggerScreenShake(12);
+    }
     syncUI();
   }
 
@@ -2306,6 +2390,7 @@
       this.targetAngleDeg = (this.targetAngleDeg + this.stepDeg) % 360;
       this.flash = 1;
       rheostatUnit.changeFlash = 0.85;
+      playSwitchClick();
       this.spawnSwitchSparks();
       return true;
     },
@@ -2890,6 +2975,12 @@
    * Render full blacksmith bellows room environment
    */
   function render() {
+    ctx.save();
+    if (screenShake > 0.2) {
+      const sx = (Math.random() - 0.5) * screenShake;
+      const sy = (Math.random() - 0.5) * screenShake;
+      ctx.translate(sx, sy);
+    }
     drawRoomArchitecture();
     drawPipingAndVents();
     drawSmoke();
@@ -2912,6 +3003,11 @@
     drawEmbers();
     drawSparks();
     drawLightingOverlay();
+    if (state.collisionFlash > 0.05) {
+      ctx.fillStyle = `rgba(255, 70, 32, ${state.collisionFlash * 0.16})`;
+      ctx.fillRect(0, 0, state.width, state.height);
+    }
+    ctx.restore();
   }
 
   /**
@@ -2926,6 +3022,7 @@
     state.lastFrameTime = timestamp;
 
     update(dt);
+    screenShake = Math.max(0, screenShake - dt * 28);
     mirrorSystem.update(dt);
     if (state.level === 2) {
       level2Rheostat.update(dt, state.mode === GameState.PAUSED ? 0.1 : 1);
@@ -3128,6 +3225,13 @@
       });
     }
 
+    if (btnSound) {
+      btnSound.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        btnSound.textContent = soundEnabled ? 'Sound: ON' : 'Sound: OFF';
+      });
+    }
+
     if (btnTutorial) {
       btnTutorial.addEventListener('click', () => openTutorial(0));
     }
@@ -3180,6 +3284,11 @@
     resizeCanvas();
     initParticles();
     bindEvents();
+    if (nextState === GameState.WIN) playVictoryFanfare();
+    if (nextState === GameState.GAMEOVER) {
+      playFailureTone();
+      triggerScreenShake(12);
+    }
     syncUI();
     state.rafId = window.requestAnimationFrame(gameLoop);
   }
